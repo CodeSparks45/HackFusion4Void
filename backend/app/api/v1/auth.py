@@ -4,6 +4,17 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from app.services.email_otp_service import (
+    issue_citizen_email_otp,
+    verify_citizen_email_otp,
+)
+from app.services.mfa_service import (
+    create_mfa_login_challenge,
+    is_mfa_required_for_user,
+    resend_mfa_email_otp,
+    verify_mfa_challenge,
+)
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import extract_raw_token, get_current_user, get_db
@@ -11,7 +22,9 @@ from app.config import require_jwt_secret_key, settings
 from app.core.security import TokenValidationError, decode_access_token
 from app.core.rate_limit import (
     RateLimitExceededError,
+    enforce_email_otp_rate_limit,
     enforce_login_rate_limit,
+    enforce_mfa_rate_limit,
     enforce_register_rate_limit,
 )
 from app.models.audit_log import (
@@ -25,9 +38,19 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     ChangePasswordResponse,
     CitizenRegisterRequest,
+    EmailOtpActionResponse,
     LoginRequest,
+    MfaChallengeRequest,
+    MfaEnrollConfirmRequest,
+    MfaEnrollConfirmResponse,
+    MfaEnrollStartResponse,
+    MfaLoginChallengeResponse,
+    MfaVerifyRequest,
+    MfaVerifyResponse,
+    ResendEmailOtpRequest,
     TokenResponse,
     UserPublicResponse,
+    VerifyEmailRequest,
 )
 from app.services.audit_service import record_security_audit_event
 from app.services.auth_service import (
@@ -138,17 +161,61 @@ def register_citizen_endpoint(
             )
         raise
     user = register_citizen(db, payload)
+    issue_citizen_email_otp(db, user=user, enforce_cooldown=False)
     return UserPublicResponse.model_validate(user)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/verify-email", response_model=EmailOtpActionResponse)
+def verify_email_endpoint(
+    request: Request,
+    payload: VerifyEmailRequest,
+    db: Session = Depends(get_db),
+) -> EmailOtpActionResponse:
+    """Verify a newly registered citizen's email address with a 6-digit OTP."""
+    enforce_email_otp_rate_limit(request, payload.email)
+    verify_citizen_email_otp(db, email=payload.email, otp_code=payload.otp)
+    return EmailOtpActionResponse(
+        status="email_verified",
+        message="Email verified successfully. You can now submit grievances.",
+        email_verified=True,
+    )
+
+
+@router.post("/resend-verification-otp", response_model=EmailOtpActionResponse)
+def resend_verification_otp_endpoint(
+    request: Request,
+    payload: ResendEmailOtpRequest,
+    db: Session = Depends(get_db),
+) -> EmailOtpActionResponse:
+    """Invalidate previous OTP and issue a fresh 6-digit verification code (60s cooldown)."""
+    enforce_email_otp_rate_limit(request, payload.email)
+    user = db.scalar(select(User).where(User.email == payload.email))
+    cooldown = int(settings.email_otp_resend_cooldown_seconds)
+    # Use a generic success message to avoid leaking whether an email exists.
+    if user is None or user.role != "CITIZEN" or user.email_verified:
+        return EmailOtpActionResponse(
+            status="otp_sent",
+            message="If an unverified citizen account exists for this email, a new code has been sent.",
+            resend_cooldown_seconds=cooldown,
+            email_verified=bool(user and user.email_verified),
+        )
+    wait_seconds = issue_citizen_email_otp(db, user=user, enforce_cooldown=True)
+    return EmailOtpActionResponse(
+        status="otp_sent",
+        message="A new 6-digit verification code has been sent to your email.",
+        resend_cooldown_seconds=wait_seconds,
+        email_verified=False,
+    )
+
+
+@router.post("/login", response_model=TokenResponse | MfaLoginChallengeResponse)
 def login_endpoint(
     request: Request,
     response: Response,
     payload: LoginRequest,
     db: Session = Depends(get_db),
-) -> TokenResponse:
-    """Authenticate email/password credentials, set HttpOnly session cookie, and return JWT."""
+) -> TokenResponse | MfaLoginChallengeResponse:
+    """Authenticate credentials; OFFICER/ADMIN receive an MFA challenge instead of session cookies."""
     try:
         enforce_login_rate_limit(request, payload.email)
     except RateLimitExceededError as exc:
@@ -169,6 +236,21 @@ def login_endpoint(
         email=payload.email,
         password=payload.password,
     )
+    if is_mfa_required_for_user(user):
+        # Strictly DO NOT issue access tokens, refresh tokens, or cookies before Email OTP succeeds.
+        raw_challenge, enrollment_required, challenge_ttl, masked_email, cooldown = (
+            create_mfa_login_challenge(db, user=user)
+        )
+        return MfaLoginChallengeResponse(
+            mfa_required=True,
+            mfa_method="email_otp",
+            mfa_enrollment_required=enrollment_required,
+            mfa_challenge_token=raw_challenge,
+            challenge_expires_in=challenge_ttl,
+            resend_cooldown_seconds=cooldown,
+            masked_email=masked_email,
+            role=user.role,
+        )
     refresh_token = issue_refresh_token(db, user_id=user.user_id)
     _set_auth_cookies(
         response,
@@ -180,6 +262,75 @@ def login_endpoint(
         access_token=access_token,
         expires_in=expires_in,
         user=UserPublicResponse.model_validate(user),
+    )
+
+
+@router.post("/mfa/resend", response_model=EmailOtpActionResponse)
+def mfa_resend_otp_endpoint(
+    request: Request,
+    payload: MfaChallengeRequest,
+    db: Session = Depends(get_db),
+) -> EmailOtpActionResponse:
+    """Invalidate the prior login OTP and email a fresh 6-digit code for an active staff challenge."""
+    enforce_mfa_rate_limit(request, payload.mfa_challenge_token)
+    cooldown_seconds, masked_email = resend_mfa_email_otp(
+        db,
+        raw_challenge_token=payload.mfa_challenge_token,
+    )
+    return EmailOtpActionResponse(
+        status="otp_sent",
+        message=f"A new 6-digit login code has been sent to {masked_email}.",
+        resend_cooldown_seconds=cooldown_seconds,
+        email_verified=False,
+    )
+
+
+@router.post("/mfa/enroll/start", response_model=MfaEnrollStartResponse)
+def mfa_enroll_start_endpoint() -> MfaEnrollStartResponse:
+    """Deprecated: TOTP enrollment is disabled in favor of Email OTP on every official login."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Authenticator app (TOTP) enrollment is disabled. Officials verify via Email OTP on every login.",
+    )
+
+
+@router.post("/mfa/enroll/confirm", response_model=MfaEnrollConfirmResponse)
+def mfa_enroll_confirm_endpoint() -> MfaEnrollConfirmResponse:
+    """Deprecated: TOTP enrollment is disabled in favor of Email OTP on every official login."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Authenticator app (TOTP) enrollment is disabled. Officials verify via Email OTP on every login.",
+    )
+
+
+@router.post("/mfa/verify", response_model=MfaVerifyResponse)
+def mfa_verify_endpoint(
+    request: Request,
+    response: Response,
+    payload: MfaVerifyRequest,
+    db: Session = Depends(get_db),
+) -> MfaVerifyResponse:
+    """Verify an Officer/Admin login Email OTP challenge and only then issue session cookies."""
+    enforce_mfa_rate_limit(request, payload.mfa_challenge_token)
+    user, access_token, expires_in, used_backup = verify_mfa_challenge(
+        db,
+        raw_challenge_token=payload.mfa_challenge_token,
+        otp_code=payload.otp_code,
+        totp_code=payload.totp_code,
+        backup_code=payload.backup_code,
+    )
+    refresh_token = issue_refresh_token(db, user_id=user.user_id)
+    _set_auth_cookies(
+        response,
+        access_token=access_token,
+        access_expires_in=expires_in,
+        refresh_token=refresh_token,
+    )
+    return MfaVerifyResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=UserPublicResponse.model_validate(user),
+        used_backup_code=used_backup,
     )
 
 
