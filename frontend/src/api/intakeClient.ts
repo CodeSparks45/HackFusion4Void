@@ -11,6 +11,7 @@ import type {
   IntakeDraft,
   IntakeDraftPatchPayload,
   IntakeImageAnalysisResponse,
+  SecondaryIssuePayload,
   SupportedLanguagesResponse,
 } from '../types/intake.ts'
 import type {
@@ -242,6 +243,7 @@ export interface ConfirmLocationPayload {
   location_accuracy_m?: number | null
   location_address?: string | null
   reverse_geocoded_address?: string | null
+  additional_issues?: SecondaryIssuePayload[]
 }
 
 export async function confirmIntakeDraft(
@@ -269,6 +271,9 @@ export async function confirmIntakeDraft(
         ...(location?.location_address ? { location_address: location.location_address } : {}),
         ...(location?.reverse_geocoded_address
           ? { reverse_geocoded_address: location.reverse_geocoded_address }
+          : {}),
+        ...(location?.additional_issues && location.additional_issues.length > 0
+          ? { additional_issues: location.additional_issues }
           : {}),
       },
     },

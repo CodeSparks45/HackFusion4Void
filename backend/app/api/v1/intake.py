@@ -35,6 +35,7 @@ from app.services.auto_triage_service import (
     run_auto_triage,
 )
 from app.services.evidence_upload_service import persist_citizen_evidence_uploads
+from app.services.grievance_service import build_citizen_linked_tasks_dto
 from app.services.intake_service import (
     append_text_intake_turn,
     confirm_and_submit_intake_draft,
@@ -259,9 +260,11 @@ def confirm_intake_draft_endpoint(
     if is_replay:
         response.status_code = status.HTTP_200_OK
         response.headers["X-Idempotent-Replay"] = "true"
+    grievance_dto = GrievanceCitizenResponse.model_validate(grievance)
+    grievance_dto.linked_tasks = build_citizen_linked_tasks_dto(db, grievance.grievance_id)
     return IntakeConfirmSubmitResponse(
         draft=to_intake_draft_response(db, draft, include_turns=True),
-        grievance=GrievanceCitizenResponse.model_validate(grievance),
+        grievance=grievance_dto,
         is_idempotent_replay=is_replay,
     )
 

@@ -42,6 +42,7 @@ _ELECTRICAL_HAZARD_KEYWORDS = (
 _WATER_KEYWORDS = ("water", "leak", "leakage", "pipeline", "pipe", "tap", "drain")
 _ROAD_KEYWORDS = ("pothole", "road", "footpath", "sidewalk", "bridge")
 _SANITATION_KEYWORDS = ("garbage", "waste", "dumping", "drainage", "sewer", "gutter")
+_STREETLIGHT_KEYWORDS = ("streetlight", "street light", "lamp post", "lamppost", "street lamp", "light pole")
 
 
 def get_or_create_routing_config(db: Session) -> AutonomousRoutingConfig:
@@ -58,6 +59,7 @@ def _detect_issues(grievance: Grievance) -> dict[str, Any]:
     """Deterministic hybrid issue analysis on complete complaint title + text."""
     text_blob = f"{grievance.title} {grievance.complaint_text}".lower()
     has_electrical = any(kw in text_blob for kw in _ELECTRICAL_HAZARD_KEYWORDS)
+    has_streetlight = any(kw in text_blob for kw in _STREETLIGHT_KEYWORDS)
     has_water = any(kw in text_blob for kw in _WATER_KEYWORDS)
     has_road = any(kw in text_blob for kw in _ROAD_KEYWORDS)
     has_sanitation = any(kw in text_blob for kw in _SANITATION_KEYWORDS)
@@ -65,47 +67,76 @@ def _detect_issues(grievance: Grievance) -> dict[str, Any]:
     original_cat = grievance.category_id
     recommended_cat = original_cat
     final_dept = grievance.department_id
-    secondary_dept: str | None = None
-    secondary_cat: str | None = None
-    secondary_summary: str | None = None
+    secondary_issues: list[dict[str, Any]] = []
     confidence = 0.94
     override_reason: str | None = None
 
     # Critical safety override: exposed electrical hazard mentioned under non-electrical category
     if has_electrical and grievance.department_id != "D005":
-        secondary_dept = grievance.department_id
-        secondary_cat = original_cat
-        secondary_summary = (
-            f"Secondary issue preserved from citizen report ({grievance.policy_category}): "
-            f"{grievance.title[:140]}"
+        secondary_issues.append(
+            {
+                "department_id": grievance.department_id,
+                "category_id": original_cat,
+                "title": f"Follow up: {grievance.title[:140]}",
+                "summary": (
+                    f"Secondary issue preserved from citizen report ({grievance.policy_category}): "
+                    f"{grievance.title[:140]}"
+                ),
+            }
         )
         recommended_cat = "C010"
         final_dept = "D005"
         confidence = 0.91
         override_reason = (
             "Electrical safety hazard detected in complaint text; prioritized D005 (C010) "
-            f"and preserved {secondary_dept} as linked cross-department coordination task."
+            f"and preserved {grievance.department_id} as linked cross-department coordination task."
         )
-    elif has_water and grievance.department_id != "D002":
-        secondary_dept = "D002"
-        secondary_cat = "C003"
-        secondary_summary = "Secondary water leakage / pipeline issue detected in complaint text."
-    elif has_sanitation and grievance.department_id != "D003":
-        secondary_dept = "D003"
-        secondary_cat = "C008"
-        secondary_summary = "Secondary sanitation / drainage issue detected in complaint text."
-    elif has_road and grievance.department_id != "D001":
-        secondary_dept = "D001"
-        secondary_cat = "C001"
-        secondary_summary = "Secondary road / infrastructure issue detected in complaint text."
+    if has_water and final_dept != "D002" and not any(s["department_id"] == "D002" for s in secondary_issues):
+        secondary_issues.append(
+            {
+                "department_id": "D002",
+                "category_id": "C003",
+                "title": "Water pipeline / leakage coordination",
+                "summary": "Secondary water leakage / pipeline issue detected in complaint text.",
+            }
+        )
+    if has_sanitation and final_dept != "D003" and not any(s["department_id"] == "D003" for s in secondary_issues):
+        secondary_issues.append(
+            {
+                "department_id": "D003",
+                "category_id": "C008",
+                "title": "Sanitation / drainage coordination",
+                "summary": "Secondary sanitation / drainage issue detected in complaint text.",
+            }
+        )
+    if has_road and final_dept != "D001" and not any(s["department_id"] == "D001" for s in secondary_issues):
+        secondary_issues.append(
+            {
+                "department_id": "D001",
+                "category_id": "C001",
+                "title": "Road / infrastructure repair coordination",
+                "summary": "Secondary road / infrastructure issue detected in complaint text.",
+            }
+        )
+    if has_streetlight and final_dept != "D005" and not has_electrical:
+        secondary_issues.append(
+            {
+                "department_id": "D005",
+                "category_id": "C009",
+                "title": "Streetlight outage repair coordination",
+                "summary": "Secondary streetlight outage / electrical issue detected in complaint text.",
+            }
+        )
 
+    first_sec = secondary_issues[0] if secondary_issues else None
     return {
         "original_category_id": original_cat,
         "recommended_category_id": recommended_cat,
         "final_department_id": final_dept,
-        "secondary_department_id": secondary_dept,
-        "secondary_category_id": secondary_cat,
-        "secondary_summary": secondary_summary,
+        "secondary_department_id": first_sec["department_id"] if first_sec else None,
+        "secondary_category_id": first_sec["category_id"] if first_sec else None,
+        "secondary_summary": first_sec["summary"] if first_sec else None,
+        "secondary_issues": secondary_issues,
         "confidence": confidence,
         "override_reason": override_reason,
     }
@@ -303,11 +334,100 @@ def _create_notification(
     )
 
 
+def create_secondary_cross_department_tasks(
+    db: Session,
+    *,
+    grievance: Grievance,
+    primary_department_id: str,
+    secondary_issues: list[dict[str, Any]],
+    assign_officers: bool = True,
+) -> list[CrossDepartmentTask]:
+    """Create idempotent linked CrossDepartmentTask rows for N secondary issues."""
+    created: list[CrossDepartmentTask] = []
+    if not secondary_issues:
+        return created
+
+    existing_rows = list(
+        db.scalars(
+            select(CrossDepartmentTask).where(
+                CrossDepartmentTask.grievance_id == grievance.grievance_id
+            )
+        ).all()
+    )
+    seen_keys: set[tuple[str, str | None, str]] = {
+        (
+            r.secondary_department_id,
+            r.secondary_category_id,
+            (r.title or "").strip().lower(),
+        )
+        for r in existing_rows
+    }
+
+    for sec in secondary_issues:
+        sec_dept = str(sec["department_id"]).strip()
+        sec_cat = str(sec["category_id"]).strip() if sec.get("category_id") else None
+        dept_row = db.get(DepartmentDirectory, sec_dept)
+        dept_name = getattr(dept_row, "department_name", None) or sec_dept
+        sec_title = (str(sec.get("title") or "").strip() or f"Coordinate with {dept_name}")[:200]
+        sec_summary = str(sec.get("summary") or sec_title).strip()
+        dedup_key = (sec_dept, sec_cat, sec_title.lower())
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        sla_days = sec.get("sla_days")
+        due_at = (
+            grievance.created_at + timedelta(days=int(sla_days))
+            if isinstance(sla_days, int) and sla_days > 0
+            else grievance.sla_due_at
+        )
+        sub_owner = (
+            pick_department_owner(
+                db,
+                department_id=sec_dept,
+                protected=bool(grievance.policy_sensitive or grievance.policy_identity_hiding),
+            )
+            if assign_officers
+            else None
+        )
+        task = CrossDepartmentTask(
+            grievance_id=grievance.grievance_id,
+            primary_department_id=primary_department_id,
+            secondary_department_id=sec_dept,
+            current_department_id=sec_dept,
+            secondary_category_id=sec_cat,
+            title=sec_title,
+            issue_summary=sec_summary,
+            status="OPEN",
+            assigned_officer_user_id=sub_owner.user_id if sub_owner else None,
+            due_at=due_at,
+            is_required=True,
+            created_by_actor=AssignmentActorType.AI_SYSTEM.value,
+        )
+        db.add(task)
+        created.append(task)
+        _create_notification(
+            db,
+            recipient_user_id=None,
+            recipient_role=UserRole.ADMIN.value,
+            grievance_id=grievance.grievance_id,
+            notification_type="CROSS_DEPT_SUBTASK",
+            title="Cross-Department Sub-Task Created",
+            message=(
+                f"Grievance {grievance.grievance_id[:8]} flagged secondary issue for "
+                f"{sec_dept} alongside primary {primary_department_id}."
+            ),
+            metadata={"secondary_department_id": sec_dept, "secondary_category_id": sec_cat},
+        )
+    return created
+
+
 def run_autonomous_routing_for_grievance(
     db: Session,
     *,
     grievance: Grievance,
     model_or_provider: str | None = None,
+    confirmed_secondary_issues: list[dict[str, Any]] | None = None,
 ) -> AssignmentDecision:
     """Execute idempotent AI_SYSTEM classification, policy validation, scoring, assignment & notifications."""
     resolved_model = model_or_provider or settings.ai_default_model
@@ -356,59 +476,20 @@ def run_autonomous_routing_for_grievance(
         }
     )
 
-    # Create linked cross-department coordination task if secondary issue detected
-    if issue["secondary_department_id"]:
-        existing_sub = db.scalar(
-            select(CrossDepartmentTask).where(
-                CrossDepartmentTask.grievance_id == grievance.grievance_id,
-                CrossDepartmentTask.secondary_department_id == issue["secondary_department_id"],
-            )
+    # Create linked cross-department coordination tasks for confirmed or detected secondary issues
+    target_secondary = (
+        confirmed_secondary_issues
+        if confirmed_secondary_issues is not None and len(confirmed_secondary_issues) > 0
+        else issue.get("secondary_issues") or []
+    )
+    if target_secondary:
+        create_secondary_cross_department_tasks(
+            db,
+            grievance=grievance,
+            primary_department_id=final_dept_id,
+            secondary_issues=target_secondary,
+            assign_officers=True,
         )
-        if existing_sub is None:
-            sub_owner = pick_department_owner(
-                db,
-                department_id=issue["secondary_department_id"],
-                protected=bool(grievance.policy_sensitive or grievance.policy_identity_hiding),
-            )
-            db.add(
-                CrossDepartmentTask(
-                    grievance_id=grievance.grievance_id,
-                    primary_department_id=final_dept_id,
-                    secondary_department_id=issue["secondary_department_id"],
-                    current_department_id=issue["secondary_department_id"],
-                    secondary_category_id=issue["secondary_category_id"],
-                    title=(
-                        "Coordinate with "
-                        + (
-                            getattr(
-                                db.get(DepartmentDirectory, issue["secondary_department_id"]),
-                                "department_name",
-                                None,
-                            )
-                            or issue["secondary_department_id"]
-                        )
-                    ),
-                    issue_summary=issue["secondary_summary"] or "Cross-department coordination required.",
-                    status="OPEN",
-                    assigned_officer_user_id=sub_owner.user_id if sub_owner else None,
-                    due_at=grievance.sla_due_at,
-                    is_required=True,
-                    created_by_actor=AssignmentActorType.AI_SYSTEM.value,
-                )
-            )
-            _create_notification(
-                db,
-                recipient_user_id=None,
-                recipient_role=UserRole.ADMIN.value,
-                grievance_id=grievance.grievance_id,
-                notification_type="CROSS_DEPT_SUBTASK",
-                title="Cross-Department Sub-Task Created",
-                message=(
-                    f"Grievance {grievance.grievance_id[:8]} flagged secondary issue for "
-                    f"{issue['secondary_department_id']} alongside primary {final_dept_id}."
-                ),
-                metadata={"secondary_department_id": issue["secondary_department_id"]},
-            )
 
     # Stage 3: RAG Precedent Lookup (lightweight count)
     trace.append(

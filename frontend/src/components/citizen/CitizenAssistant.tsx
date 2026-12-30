@@ -313,6 +313,17 @@ export function CitizenAssistant({
   const [imageAnalysis, setImageAnalysis] = useState<IntakeImageAnalysisResponse | null>(null)
   const [analyzingImages, setAnalyzingImages] = useState(false)
   const [imageError, setImageError] = useState<string | null>(null)
+  const [additionalIssues, setAdditionalIssues] = useState<
+    Array<{
+      id: string
+      title: string
+      category_id: string
+      priority: string
+      confidence: number
+      needs_review: boolean
+      editing?: boolean
+    }>
+  >([])
   const [isOnline, setIsOnline] = useState<boolean>(
     () => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true),
   )
@@ -827,11 +838,23 @@ export function CitizenAssistant({
           title: res.title ?? f.title,
           category: res.category_id ?? f.category,
         }))
+        setAdditionalIssues(
+          (res.additional_issues ?? []).map((sec, idx) => ({
+            id: `ai-sec-${idx}-${sec.category_id}`,
+            title: sec.title,
+            category_id: sec.category_id,
+            priority: sec.priority,
+            confidence: sec.confidence,
+            needs_review: sec.needs_review,
+            editing: false,
+          })),
+        )
         setMsg(
           `AI prepared your complaint (${Math.round(res.confidence * 100)}% confidence). Review and continue, or click Edit.`,
         )
       } else {
         setManualOverride(true)
+        setAdditionalIssues([])
         setMsg(
           'AI could not confidently classify this complaint. Please choose a category and short title manually.',
         )
@@ -1086,6 +1109,13 @@ export function CitizenAssistant({
       })
       const effectiveSource: 'GPS_AUTO' | 'MANUAL' =
         locationSource === 'GPS_AUTO' && gpsLat !== null && gpsLon !== null ? 'GPS_AUTO' : 'MANUAL'
+      const confirmedAdditional = additionalIssues
+        .filter((it) => it.category_id && it.title.trim().length >= 5)
+        .map((it) => ({
+          category_id: it.category_id,
+          title: it.title.trim(),
+          priority: it.priority || undefined,
+        }))
       const location = {
         location_source: effectiveSource,
         latitude: effectiveSource === 'GPS_AUTO' ? gpsLat : null,
@@ -1093,6 +1123,7 @@ export function CitizenAssistant({
         location_accuracy_m: effectiveSource === 'GPS_AUTO' ? gpsAccuracyM : null,
         location_address: addressParts.join(', ') || `${form.locality.trim()}, ${form.taluka.trim()}`,
         reverse_geocoded_address: found || null,
+        ...(confirmedAdditional.length > 0 ? { additional_issues: confirmedAdditional } : {}),
       }
       confirmKey = idempotencyKey || `cz-chat-${patched.draft_id}`
       const nowIso = new Date().toISOString()
@@ -1401,6 +1432,116 @@ export function CitizenAssistant({
                   <strong>Confidence:</strong> {Math.round(autoTriage.confidence * 100)}%
                 </div>
               </div>
+
+              {(additionalIssues.length > 0 || cats.length > 0) && (
+                <div style={{ marginTop: '0.85rem', borderTop: '1px solid rgba(255,255,255,0.12)', paddingTop: '0.65rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <strong style={{ fontSize: '0.9rem' }}>
+                      Additional detected issues ({additionalIssues.length})
+                    </strong>
+                    {cats.length > 0 && additionalIssues.length < 5 && (
+                      <button
+                        type="button"
+                        className="db-tab"
+                        onClick={() =>
+                          setAdditionalIssues((prev) => [
+                            ...prev,
+                            {
+                              id: `manual-sec-${Date.now()}-${prev.length}`,
+                              title: '',
+                              category_id: cats[0]?.category_id ?? '',
+                              priority: 'MEDIUM',
+                              confidence: 1,
+                              needs_review: false,
+                              editing: true,
+                            },
+                          ])
+                        }
+                      >
+                        + Add issue
+                      </button>
+                    )}
+                  </div>
+                  {additionalIssues.length > 0 && (
+                    <ul className="ai-evidence-list" aria-label="Additional detected issues" style={{ marginTop: '0.5rem' }}>
+                      {additionalIssues.map((sec, idx) => {
+                        const secCat = cats.find((c) => c.category_id === sec.category_id)
+                        const aiMatch = autoTriage.additional_issues?.find((a) => a.category_id === sec.category_id)
+                        const deptLabel = secCat?.responsible_department ?? aiMatch?.department_name ?? sec.category_id
+                        return (
+                          <li key={sec.id} className="ai-evidence-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.4rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                              <span>
+                                <strong>{sec.title || 'Untitled issue'}</strong> → {deptLabel}{' '}
+                                <span className="ai-meta">
+                                  ({Math.round(sec.confidence * 100)}%{sec.needs_review ? ' · Needs review' : ''})
+                                </span>
+                              </span>
+                              <span style={{ display: 'flex', gap: '0.5rem' }}>
+                                <button
+                                  type="button"
+                                  className="ai-link-btn"
+                                  aria-label={`Edit issue ${idx + 1}`}
+                                  onClick={() =>
+                                    setAdditionalIssues((prev) =>
+                                      prev.map((p) => (p.id === sec.id ? { ...p, editing: !p.editing } : p)),
+                                    )
+                                  }
+                                >
+                                  {sec.editing ? 'Done' : 'Edit'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ai-link-btn"
+                                  aria-label={`Remove issue ${idx + 1}`}
+                                  onClick={() =>
+                                    setAdditionalIssues((prev) => prev.filter((p) => p.id !== sec.id))
+                                  }
+                                >
+                                  Remove
+                                </button>
+                              </span>
+                            </div>
+                            {sec.editing && (
+                              <div className="ai-stack" style={{ marginTop: '0.25rem' }}>
+                                <input
+                                  aria-label={`Issue ${idx + 1} title`}
+                                  value={sec.title}
+                                  placeholder="Issue title (min 5 chars)"
+                                  onChange={(e) =>
+                                    setAdditionalIssues((prev) =>
+                                      prev.map((p) => (p.id === sec.id ? { ...p, title: e.target.value } : p)),
+                                    )
+                                  }
+                                />
+                                {cats.length > 0 && (
+                                  <select
+                                    aria-label={`Issue ${idx + 1} category`}
+                                    value={sec.category_id}
+                                    onChange={(e) =>
+                                      setAdditionalIssues((prev) =>
+                                        prev.map((p) =>
+                                          p.id === sec.id ? { ...p, category_id: e.target.value } : p,
+                                        ),
+                                      )
+                                    }
+                                  >
+                                    {cats.map((c) => (
+                                      <option key={c.category_id} value={c.category_id}>
+                                        {c.category}: {c.subcategory} ({c.responsible_department})
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
             </section>
           ) : (
           <section className="ai-subcard">
@@ -2014,6 +2155,19 @@ export function CitizenAssistant({
                     (hasAiMappedCategory ? autoTriage?.department_name : null) ??
                     'To be assigned'}
                 </dd>
+                {additionalIssues.length > 0 && (
+                  <>
+                    <dt>Additional linked issues</dt>
+                    <dd>
+                      {additionalIssues
+                        .map((sec) => {
+                          const sc = cats.find((c) => c.category_id === sec.category_id)
+                          return `${sec.title || 'Issue'} (${sc?.responsible_department ?? sec.category_id})`
+                        })
+                        .join('; ')}
+                    </dd>
+                  </>
+                )}
                 <dt>Description</dt>
                 <dd className="ai-pre">{form.text.trim()}</dd>
                 <dt>Evidence photos</dt>

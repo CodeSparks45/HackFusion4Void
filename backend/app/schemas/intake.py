@@ -15,8 +15,12 @@ from app.models.intake_draft import (
     IntakeUrgencyLevel,
 )
 from app.schemas.auth import validate_non_blank_text
-from app.schemas.grievance import clean_optional_text, validate_location_consistency
-from app.schemas.grievance import GrievanceCitizenResponse
+from app.schemas.grievance import (
+    GrievanceCitizenResponse,
+    SecondaryIssueInput,
+    clean_optional_text,
+    validate_location_consistency,
+)
 
 
 def _normalize_optional_intake_lang(value: object) -> object:
@@ -151,6 +155,7 @@ class IntakeConfirmSubmitRequest(BaseModel):
     location_accuracy_m: float | None = Field(default=None, gt=0.0, le=100000.0)
     location_address: str | None = Field(default=None, max_length=1000)
     reverse_geocoded_address: str | None = Field(default=None, max_length=1000)
+    additional_issues: list[SecondaryIssueInput] = Field(default_factory=list, max_length=5)
 
     @field_validator("confirm_submission")
     @classmethod

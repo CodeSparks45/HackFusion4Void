@@ -19,6 +19,8 @@ from app.models.audit_log import (
     AuditOutcome,
     AuditResourceType,
 )
+from app.models.autonomous_routing import CrossDepartmentTask
+from app.models.department import DepartmentDirectory
 from app.models.grievance import Grievance, GrievanceStatus
 from app.models.grievance_status_history import (
     GrievanceStatusHistory,
@@ -26,7 +28,11 @@ from app.models.grievance_status_history import (
 )
 from app.models.policy_version import GrievancePolicyState, PolicyCategory
 from app.models.user import User
-from app.schemas.grievance import GrievanceCreateRequest
+from app.schemas.grievance import (
+    CitizenLinkedTaskSummary,
+    GrievanceCreateRequest,
+    SecondaryIssueInput,
+)
 from app.services.active_policy_resolver import (
     ActivePolicyNotFoundError,
     EffectiveCategoryResolution,
@@ -122,6 +128,15 @@ def compute_grievance_request_hash(payload: GrievanceCreateRequest) -> str:
         canonical["location_address"] = payload.location_address
     if payload.reverse_geocoded_address is not None:
         canonical["reverse_geocoded_address"] = payload.reverse_geocoded_address
+    if payload.additional_issues:
+        canonical["additional_issues"] = [
+            {
+                "category_id": item.category_id,
+                "title": item.title,
+                "priority": item.priority,
+            }
+            for item in payload.additional_issues
+        ]
     encoded = json.dumps(
         canonical,
         sort_keys=True,
@@ -547,6 +562,71 @@ def stage_grievance_submission_in_tx(
     return grievance, False, policy
 
 
+def resolve_secondary_issues_in_tx(
+    db: Session,
+    *,
+    additional_issues: list[SecondaryIssueInput],
+) -> list[dict[str, Any]]:
+    """Validate and resolve citizen-confirmed secondary issues against active DB categories."""
+    resolved: list[dict[str, Any]] = []
+    for item in additional_issues:
+        try:
+            eff = resolve_effective_policy_for_category(db, category_id=item.category_id)
+        except PolicyCategoryResolutionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid secondary issue category '{item.category_id}': {exc}",
+            ) from exc
+        resolved.append(
+            {
+                "category_id": eff.category_id,
+                "department_id": eff.department_id,
+                "title": item.title.strip()[:200],
+                "summary": f"{item.title.strip()} ({eff.category}: {eff.subcategory})",
+                "sla_days": eff.sla_days,
+            }
+        )
+    return resolved
+
+
+def build_citizen_linked_tasks_dto(
+    db: Session,
+    grievance_id: str,
+) -> list[CitizenLinkedTaskSummary]:
+    """Return citizen-safe summaries of linked CrossDepartmentTask records (no officer PII)."""
+    rows = list(
+        db.scalars(
+            select(CrossDepartmentTask)
+            .where(CrossDepartmentTask.grievance_id == grievance_id)
+            .order_by(CrossDepartmentTask.created_at.asc(), CrossDepartmentTask.subtask_id.asc())
+        ).all()
+    )
+    if not rows:
+        return []
+    dept_ids = {r.current_department_id or r.secondary_department_id for r in rows}
+    dept_names = {
+        d.department_id: d.department_name
+        for d in db.scalars(
+            select(DepartmentDirectory).where(DepartmentDirectory.department_id.in_(dept_ids))
+        ).all()
+    }
+    return [
+        CitizenLinkedTaskSummary(
+            subtask_id=r.subtask_id,
+            category_id=r.secondary_category_id,
+            department_id=r.current_department_id or r.secondary_department_id,
+            department_name=dept_names.get(
+                r.current_department_id or r.secondary_department_id,
+                r.current_department_id or r.secondary_department_id,
+            ),
+            title=r.title or r.issue_summary[:120],
+            status=r.status,
+            due_at=r.due_at,
+        )
+        for r in rows
+    ]
+
+
 def submit_grievance(
     db: Session,
     *,
@@ -584,12 +664,30 @@ def submit_grievance(
             )
             if is_replay:
                 return grievance, True
+            resolved_secondary = resolve_secondary_issues_in_tx(
+                db,
+                additional_issues=payload.additional_issues,
+            )
             from app.config import settings
 
             if settings.auto_assignment_on_submit:
                 from app.services.autonomous_routing_service import run_autonomous_routing_for_grievance
 
-                run_autonomous_routing_for_grievance(db, grievance=grievance)
+                run_autonomous_routing_for_grievance(
+                    db,
+                    grievance=grievance,
+                    confirmed_secondary_issues=resolved_secondary,
+                )
+            elif resolved_secondary:
+                from app.services.autonomous_routing_service import create_secondary_cross_department_tasks
+
+                create_secondary_cross_department_tasks(
+                    db,
+                    grievance=grievance,
+                    primary_department_id=grievance.department_id,
+                    secondary_issues=resolved_secondary,
+                    assign_officers=False,
+                )
             db.commit()
     except DeferredGrievanceFailure as exc:
         db.rollback()

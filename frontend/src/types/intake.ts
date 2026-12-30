@@ -174,6 +174,17 @@ export interface CitizenGrievanceDetail {
   resolved_at: string | null
   policy_state?: CitizenPolicyFollowUpState | null
   sla?: CitizenSlaSummary | null
+  linked_tasks?: CitizenLinkedTaskSummary[]
+}
+
+export interface CitizenLinkedTaskSummary {
+  subtask_id: string
+  category_id?: string | null
+  department_id: string
+  department_name: string
+  title: string
+  status: string
+  due_at?: string | null
 }
 
 export interface CitizenSlaSummary {
@@ -270,6 +281,24 @@ export interface CitizenEvidenceUploadResponse {
   }[]
 }
 
+export interface AutoTriageSecondaryIssue {
+  title: string
+  category_id: string
+  category: string
+  subcategory: string
+  department_code: string
+  department_name: string
+  priority: string
+  confidence: number
+  needs_review: boolean
+}
+
+export interface SecondaryIssuePayload {
+  category_id: string
+  title: string
+  priority?: string | null
+}
+
 export interface AutoTriageResponse {
   auto_filled: boolean
   title: string | null
@@ -282,4 +311,5 @@ export interface AutoTriageResponse {
   confidence: number
   needs_manual_input: boolean
   fallback_reason: string | null
+  additional_issues?: AutoTriageSecondaryIssue[]
 }

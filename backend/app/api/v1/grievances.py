@@ -25,6 +25,7 @@ from app.schemas.lifecycle import (
     to_citizen_history_entry,
 )
 from app.services.grievance_service import (
+    build_citizen_linked_tasks_dto,
     get_citizen_grievance,
     list_citizen_grievances,
     submit_grievance,
@@ -72,6 +73,7 @@ def submit_grievance_endpoint(
     dto = GrievanceCitizenResponse.model_validate(grievance)
     dto.policy_state = build_citizen_policy_state_dto(db, grievance.grievance_id)
     dto.sla = build_citizen_sla_summary_dto(db, grievance)
+    dto.linked_tasks = build_citizen_linked_tasks_dto(db, grievance.grievance_id)
     return dto
 
 
@@ -96,6 +98,7 @@ def list_citizen_grievances_endpoint(
         dto = GrievanceCitizenResponse.model_validate(item)
         dto.policy_state = build_citizen_policy_state_dto(db, item.grievance_id)
         dto.sla = build_citizen_sla_summary_dto(db, item)
+        dto.linked_tasks = build_citizen_linked_tasks_dto(db, item.grievance_id)
         enriched.append(dto)
     return GrievanceListResponse(
         items=enriched,
@@ -120,6 +123,7 @@ def get_citizen_grievance_endpoint(
     dto = GrievanceCitizenResponse.model_validate(grievance)
     dto.policy_state = build_citizen_policy_state_dto(db, grievance.grievance_id)
     dto.sla = build_citizen_sla_summary_dto(db, grievance)
+    dto.linked_tasks = build_citizen_linked_tasks_dto(db, grievance.grievance_id)
     return dto
 
 
