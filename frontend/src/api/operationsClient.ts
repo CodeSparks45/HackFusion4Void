@@ -691,3 +691,95 @@ export async function queryOfficerKnowledgeRag(
     },
   })
 }
+
+// ---- Extension 4: field verification of repairs ----
+
+export type RepairCheckOutcome = 'MATCH' | 'SUSPICIOUS' | 'UNCERTAIN'
+
+export interface RepairVerificationCheck {
+  check: string
+  label: string
+  outcome: RepairCheckOutcome
+  detail: string
+  blocking: boolean
+}
+
+export interface RepairVerification {
+  verification_id: string
+  grievance_id: string
+  before_evidence_id: string | null
+  after_evidence_id: string
+  status: 'CONSISTENT' | 'NEEDS_MORE_EVIDENCE' | 'NEEDS_REVIEW'
+  summary: string
+  change_summary: string | null
+  checks: RepairVerificationCheck[]
+  ai_model: string | null
+  review_decision: 'ACCEPTED' | 'MORE_EVIDENCE_REQUESTED' | null
+  review_note: string | null
+  reviewed_at: string | null
+  created_at: string
+  holds_resolution: boolean
+  hold_reason: string | null
+  disclaimer: string
+}
+
+export async function uploadRepairPhoto(
+  token: string,
+  grievanceId: string,
+  file: File,
+  stage: 'BEFORE' | 'AFTER',
+): Promise<GrievanceEvidenceRecord> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('evidence_stage', stage)
+  const resp = await fetchWithAuthRefresh(
+    `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/evidence`,
+    { method: 'POST', body: form },
+    token,
+  )
+  if (!resp.ok) {
+    throw new ApiClientError(await parseErrorDetail(resp), resp.status)
+  }
+  return (await resp.json()) as GrievanceEvidenceRecord
+}
+
+export async function runRepairVerification(
+  token: string,
+  grievanceId: string,
+  body: { after_evidence_id?: string; before_evidence_id?: string } = {},
+): Promise<RepairVerification> {
+  return opsRequest<RepairVerification>(
+    `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/repair-verification`,
+    { method: 'POST', token, body },
+  )
+}
+
+export async function fetchLatestRepairVerification(
+  token: string,
+  grievanceId: string,
+): Promise<RepairVerification | null> {
+  const data = await opsRequest<RepairVerification | null>(
+    `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/repair-verification`,
+    { token },
+  )
+  return data && Array.isArray(data.checks) ? data : null
+}
+
+export async function fetchRepairReviewQueue(
+  token: string,
+): Promise<{ items: RepairVerification[] }> {
+  const data = await opsRequest<{ items?: RepairVerification[] }>('/api/v1/officer/repair-reviews', { token })
+  return { items: Array.isArray(data.items) ? data.items : [] }
+}
+
+export async function reviewRepairVerification(
+  token: string,
+  verificationId: string,
+  decision: 'ACCEPTED' | 'MORE_EVIDENCE_REQUESTED',
+  note: string,
+): Promise<RepairVerification> {
+  return opsRequest<RepairVerification>(
+    `/api/v1/officer/repair-verifications/${encodeURIComponent(verificationId)}/review`,
+    { method: 'POST', token, body: { decision, note } },
+  )
+}

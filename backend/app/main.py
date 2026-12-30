@@ -32,6 +32,7 @@ from app.api.v1.officer_grievances import router as officer_grievances_router
 from app.api.v1.recommendations import router as recommendations_router
 from app.api.v1.sla_actions import router as sla_actions_router
 from app.api.v1.task_dependencies import router as task_dependencies_router
+from app.api.v1.field_verification import router as field_verification_router
 from app.api.v1.workflows import router as workflows_router
 from app.config import settings
 from app.core.correlation import CorrelationIdMiddleware
@@ -61,13 +62,29 @@ def _ensure_database_is_current() -> None:
             return
         cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         cfg.set_main_option("sqlalchemy.url", url)
-        heads = set(ScriptDirectory.from_config(cfg).get_heads())
+        script = ScriptDirectory.from_config(cfg)
+        heads = set(script.get_heads())
         engine = create_engine(url)
         try:
             with engine.connect() as conn:
                 current = set(MigrationContext.configure(conn).get_current_heads())
         finally:
             engine.dispose()
+        unknown = [rev for rev in current if script.get_revision_or_none(rev) is None] if hasattr(script, "get_revision_or_none") else []
+        if not unknown:
+            for rev in current:
+                try:
+                    script.get_revision(rev)
+                except Exception:
+                    unknown.append(rev)
+        if unknown:
+            logger.error(
+                "This database is marked at %s, which this branch does not have (it came from another "
+                "branch). Fix once: cd backend && alembic stamp --purge <last shared revision, for "
+                "example 0021_silent_citizen_followups> && alembic upgrade head",
+                unknown,
+            )
+            return
         if current == heads:
             return
         if url.startswith("sqlite"):
@@ -153,6 +170,7 @@ app.include_router(admin_policies_router)
 app.include_router(admin_audit_logs_router)
 app.include_router(autonomous_routing_router)
 app.include_router(task_dependencies_router)
+app.include_router(field_verification_router)
 
 
 @app.get("/health", tags=["health"])
