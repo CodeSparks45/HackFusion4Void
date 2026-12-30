@@ -87,6 +87,8 @@ from app.models.knowledge import (
     KnowledgeEmbeddingStatus,
     KnowledgeSourceOrigin,
 )
+from app.models.email_otp import EmailVerificationOtp
+from app.models.mfa import MfaLoginChallenge, UserMfaBackupCode
 from app.models.refresh_token import RefreshToken
 from app.models.policy_version import (
     GrievancePolicyReconciliation,

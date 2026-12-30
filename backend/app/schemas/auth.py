@@ -190,6 +190,8 @@ class UserPublicResponse(BaseModel):
     department_id: str | None
     can_handle_sensitive: bool
     is_active: bool
+    email_verified: bool = True
+    mfa_enabled: bool = False
     is_available: bool = True
     jurisdiction_area: str | None = None
     skills_json: list[str] = Field(default_factory=list)
@@ -222,3 +224,115 @@ class AdminUserListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class VerifyEmailRequest(BaseModel):
+    """Citizen 6-digit email OTP verification request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class ResendEmailOtpRequest(BaseModel):
+    """Request to invalidate any prior OTP and send a fresh citizen email code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class EmailOtpActionResponse(BaseModel):
+    """Safe confirmation response never containing an OTP value."""
+
+    status: Literal["otp_sent", "email_verified"]
+    message: str
+    resend_cooldown_seconds: int | None = None
+    email_verified: bool = False
+
+
+class MfaLoginChallengeResponse(BaseModel):
+    """Intermediate Email OTP challenge returned to OFFICER/ADMIN logins BEFORE any tokens/cookies."""
+
+    mfa_required: Literal[True] = True
+    mfa_method: Literal["email_otp"] = "email_otp"
+    mfa_enrollment_required: bool = False
+    mfa_challenge_token: str
+    challenge_expires_in: int
+    resend_cooldown_seconds: int | None = None
+    masked_email: str | None = None
+    role: UserRole
+
+
+class MfaChallengeRequest(BaseModel):
+    """Opaque single-use challenge token for starting TOTP setup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mfa_challenge_token: str = Field(min_length=16, max_length=256)
+
+
+class MfaEnrollStartResponse(BaseModel):
+    """QR code and manual secret returned strictly during active ENROLL challenge."""
+
+    provisioning_uri: str
+    manual_entry_key: str
+    qr_svg_data_uri: str
+    issuer: str
+    account_name: str
+
+
+class MfaEnrollConfirmRequest(BaseModel):
+    """Confirms first-time mandatory TOTP setup with the user's first 6-digit code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mfa_challenge_token: str = Field(min_length=16, max_length=256)
+    totp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class MfaEnrollConfirmResponse(TokenResponse):
+    """Completes login after first-time TOTP enrollment and returns backup codes once."""
+
+    backup_codes: list[str]
+
+
+class MfaVerifyRequest(BaseModel):
+    """Verifies an active OFFICER/ADMIN login challenge with a 6-digit Email OTP code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mfa_challenge_token: str = Field(min_length=16, max_length=256)
+    otp_code: str | None = Field(default=None, min_length=6, max_length=6, pattern=r"^\d{6}$")
+    totp_code: str | None = Field(default=None, min_length=6, max_length=6, pattern=r"^\d{6}$")
+    backup_code: str | None = Field(default=None, min_length=8, max_length=16)
+
+    @model_validator(mode="after")
+    def _exactly_one_code(self) -> "MfaVerifyRequest":
+        provided = sum(
+            [
+                bool(self.otp_code),
+                bool(self.totp_code),
+                bool(self.backup_code and self.backup_code.strip()),
+            ]
+        )
+        if provided != 1:
+            raise ValueError("Provide exactly one 6-digit otp_code.")
+        return self
+
+
+class MfaVerifyResponse(TokenResponse):
+    """Completes MFA login and indicates if a single-use backup code was consumed."""
+
+    used_backup_code: bool = False

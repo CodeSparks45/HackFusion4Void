@@ -226,6 +226,17 @@ def audit_test_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ).status_code
         == 201
     )
+    from app.services.email_otp_service import get_last_mock_otp_for_test
+
+    c1_otp = get_last_mock_otp_for_test("citizen1-audit@example.invalid")
+    if c1_otp is not None:
+        assert (
+            client.post(
+                "/api/v1/auth/verify-email",
+                json={"email": "citizen1-audit@example.invalid", "otp": c1_otp},
+            ).status_code
+            == 200
+        )
 
     c1_login = _login(client, "citizen1-audit@example.invalid", "CitizenPassword!123")
     d001_login = _login(client, "officer-d001@example.invalid", "OfficerPassword!123")
@@ -377,6 +388,8 @@ def test_migration_0005_constraints_triggers_and_postgresql_ddl(tmp_path: Path) 
     assert "0019_phase418_refresh_tokens" in revisions
     assert "0020_ext3_task_dependencies" in revisions
     assert "0023_phase2_smart_site_location" in revisions
+    assert "0024_merge_ext1_ext3_heads" in revisions
+    assert "0025_citizen_email_otp" in revisions
     assert ScriptDirectory.from_config(pg_cfg).get_current_head() == "0027_ext4_field_verification"
 
     # Downgrade cleanly back to 0004
