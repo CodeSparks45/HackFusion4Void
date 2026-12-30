@@ -9,6 +9,17 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 MIN_JWT_SECRET_LENGTH = 32
 
 
+def normalize_database_url(url: str) -> str:
+    """Ensure bare PostgreSQL URLs select psycopg v3 while preserving SSL and query parameters."""
+    stripped = url.strip()
+    lowered = stripped.lower()
+    if lowered.startswith("postgres://"):
+        return "postgresql+psycopg://" + stripped[len("postgres://") :]
+    if lowered.startswith("postgresql://"):
+        return "postgresql+psycopg://" + stripped[len("postgresql://") :]
+    return stripped
+
+
 class Settings(BaseSettings):
     """Typed environment settings loaded from environment variables or `.env`."""
 
@@ -41,7 +52,9 @@ class Settings(BaseSettings):
         mode = (self.grs_db_mode or "auto").strip().lower()
         if mode == "sqlite":
             return f"sqlite:///{self.sqlite_db_path.resolve().as_posix()}"
-        return self.database_url
+        if self.database_url is None:
+            return None
+        return normalize_database_url(self.database_url)
 
     @property
     def effective_auth_cookie_secure(self) -> bool:
