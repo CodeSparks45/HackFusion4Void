@@ -95,3 +95,97 @@ class PolicyActivationResponse(BaseModel):
     grievances_missing_fields: int = 0
     idempotent_replay: bool = False
     activation_request_id: str | None = None
+
+
+class PolicyRuleFieldOption(BaseModel):
+    """Declared dynamic intake field available for category required_fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_id: str
+    prompt: str
+    field_type: str
+    constraint_expr: str
+
+
+class PolicyRuleDepartmentOption(BaseModel):
+    """Department option from the active policy snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str
+    department_name: str
+
+
+class PolicyRuleLocalOverrideItem(BaseModel):
+    """Local/taluka-specific SLA, department, and review override for a category."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    taluka: str = Field(..., min_length=1, max_length=120)
+    department_id: str = Field(..., min_length=1, max_length=64)
+    sla_days: int = Field(..., ge=1, le=3650)
+    require_review: bool = False
+
+
+class PolicyCategoryRuleItem(BaseModel):
+    """Active governance rule configuration for a single grievance category."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str
+    category: str
+    subcategory: str
+    department_id: str
+    department_name: str
+    default_priority: str
+    sla_days: int
+    required_fields: list[str] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    sensitive: bool
+    identity_hiding: bool
+    requires_human_review: bool
+    auto_resolution_allowed: bool
+    auto_close_allowed: bool
+    escalation_hours: str | None = None
+    policy_note: str
+    local_overrides: list[PolicyRuleLocalOverrideItem] = Field(default_factory=list)
+
+
+class PolicyRulesSnapshotResponse(BaseModel):
+    """Direct municipal rule view backed by the active policy snapshot (no version jargon)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    categories: list[PolicyCategoryRuleItem] = Field(default_factory=list)
+    available_fields: list[PolicyRuleFieldOption] = Field(default_factory=list)
+    departments: list[PolicyRuleDepartmentOption] = Field(default_factory=list)
+    supported_talukas: list[str] = Field(default_factory=list)
+    last_updated_at: datetime | None = None
+
+
+class PolicyCategoryRuleUpdateRequest(BaseModel):
+    """Editable fields for a single category rule in the Direct Rule Editor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sla_days: int = Field(..., ge=1, le=3650)
+    required_fields: list[str] = Field(default_factory=list)
+    evidence_mode: Literal["before_after", "officer_note", ""] | None = None
+    require_human_review: bool
+    auto_resolution_allowed: bool
+    escalation_hours: str | None = Field(default=None, max_length=32)
+    policy_note: str | None = Field(default=None, max_length=2000)
+    local_overrides: list[PolicyRuleLocalOverrideItem] = Field(default_factory=list)
+
+
+class PolicyCategoryRuleUpdateResponse(BaseModel):
+    """Result returned after saving and live-activating a category rule edit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: PolicyCategoryRuleItem
+    updated_at: datetime | None = None
+    reconciled_open_grievances: int = 0
+    grievances_missing_fields: int = 0
+    message: str

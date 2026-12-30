@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { fetchHealthStatus, getKnowledgeDiagnostics, type Row } from '../../api/adminClient.ts'
 import { fetchObservabilitySummary } from '../../api/operationsClient.ts'
 import type { ObservabilitySummaryResponse, SlaAlertItem } from '../../types/operations.ts'
+import { AdminDirectRuleEditor } from './AdminDirectRuleEditor.tsx'
 import { exportCsv, ragStatus, safeText } from './adminUtils.ts'
 
 interface AdminConfigAnalyticsSectionProps {
@@ -12,6 +13,7 @@ interface AdminConfigAnalyticsSectionProps {
   auditLogs: Row[]
   refreshSignal: string
   onSelectGrievance: (grievanceId: string) => void
+  onPolicyChanged?: () => void
 }
 
 type ConfigTab = 'config' | 'analytics' | 'demo'
@@ -62,6 +64,7 @@ export function AdminConfigAnalyticsSection({
   auditLogs,
   refreshSignal,
   onSelectGrievance,
+  onPolicyChanged,
 }: AdminConfigAnalyticsSectionProps) {
   const [tab, setTab] = useState<ConfigTab>('config')
   const [health, setHealth] = useState<Row | null>(null)
@@ -135,9 +138,15 @@ export function AdminConfigAnalyticsSection({
       </div>
 
       {tab === 'config' && (
-        <div className="ad-card">
-          <h2>System health</h2>
-          <p className="ad-note">Read-only. Settings are managed by the environment. Last checked {checkedAt || '…'}.</p>
+        <>
+          <AdminDirectRuleEditor
+            token={token}
+            refreshSignal={refreshSignal}
+            onPolicyChanged={onPolicyChanged}
+          />
+          <div className="ad-card">
+            <h2>System health</h2>
+            <p className="ad-note">Environment status is read-only. Last checked {checkedAt || '…'}.</p>
           <div className="ad-health-grid">
             <HealthCard
               name="Backend"
@@ -189,6 +198,7 @@ export function AdminConfigAnalyticsSection({
             <p className="ad-note">Normal below 70% · At risk from 70% · High breach risk from 90% · Breached above 100%</p>
           </div>
         </div>
+        </>
       )}
 
       {tab === 'analytics' && (

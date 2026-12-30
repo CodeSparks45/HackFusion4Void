@@ -8,15 +8,47 @@ from app.models.user import User, UserRole
 from app.schemas.policy import (
     PolicyActivationRequest,
     PolicyActivationResponse,
+    PolicyCategoryRuleUpdateRequest,
+    PolicyCategoryRuleUpdateResponse,
     PolicyImportResponse,
+    PolicyRulesSnapshotResponse,
     PolicyVersionListResponse,
 )
 from app.services.policy_activation_service import activate_policy_version
 from app.services.policy_import_service import import_policy_snapshot, list_policy_versions
+from app.services.policy_rule_editor_service import (
+    get_active_rules_snapshot,
+    update_category_rule,
+)
 
 router = APIRouter(prefix="/api/v1/admin/policies", tags=["admin-policies"])
 
 MAX_POLICY_CSV_BYTES = 10 * 1024 * 1024
+
+
+@router.get("/rules", response_model=PolicyRulesSnapshotResponse)
+def get_active_rules_endpoint(
+    _current_admin: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> PolicyRulesSnapshotResponse:
+    """Return active category rules for the Direct Rule Editor (ADMIN only)."""
+    return get_active_rules_snapshot(db)
+
+
+@router.patch("/rules/{category_id}", response_model=PolicyCategoryRuleUpdateResponse)
+def update_category_rule_endpoint(
+    category_id: str,
+    payload: PolicyCategoryRuleUpdateRequest,
+    current_admin: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> PolicyCategoryRuleUpdateResponse:
+    """Validate, persist internally as a new immutable snapshot, and activate live (ADMIN only)."""
+    return update_category_rule(
+        db,
+        category_id=category_id,
+        payload=payload,
+        admin_user_id=current_admin.user_id,
+    )
 
 
 @router.get("", response_model=PolicyVersionListResponse)
