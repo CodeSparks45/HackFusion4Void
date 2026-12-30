@@ -601,6 +601,7 @@ export function AdminPortal({
               auditLogs={auditLogs}
               refreshSignal={lastUpdated}
               onSelectGrievance={(gid) => void openGrievanceDetail(gid)}
+              onPolicyChanged={() => void loadAll(true)}
             />
           )}
 
