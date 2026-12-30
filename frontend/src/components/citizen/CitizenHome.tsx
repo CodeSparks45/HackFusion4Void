@@ -3,7 +3,9 @@ import type { CitizenDictionary } from '../../i18n/citizenStrings.ts'
 import type { CitizenGrievanceSummary } from '../../types/operations.ts'
 import { Button, EmptyState, ErrorState, Skeleton, StatusIndicator } from '../ui/index.ts'
 
+import { CitizenHowItWorks } from './CitizenHowItWorks.tsx'
 import { COPY, type DashboardLang } from './citizenDashboardCopy.ts'
+import { classifyBucket, formatDate, getTimelineStepIndex } from './citizenStatus.ts'
 
 type StatusFilter = 'all' | 'active' | 'resolved' | 'action'
 
@@ -19,32 +21,6 @@ interface CitizenHomeProps {
   onOpenTracking: (grievanceId?: string) => void
   onConfirmResolution?: (grievanceId: string) => void
   onReopenGrievance?: (grievanceId: string) => void
-}
-
-function classifyBucket(status?: string): 'active' | 'resolved' | 'action' {
-  const s = (status ?? '').toUpperCase()
-  if (s === 'RESOLVED') return 'action'
-  if (s === 'CLOSED' || s === 'AUTO_RESOLVED' || s === 'REJECTED') return 'resolved'
-  return 'active'
-}
-
-function getTimelineStepIndex(status?: string): number {
-  const s = (status ?? '').toUpperCase()
-  if (s === 'RESOLVED' || s === 'CLOSED' || s === 'AUTO_RESOLVED') return 3
-  if (s.includes('PROGRESS') || s.includes('ASSIGN') || s.includes('REOPEN') || s === 'DISPUTED') return 2
-  if (s.includes('REVIEW') || s.includes('TRIAGE') || s.includes('HUMAN')) return 1
-  return 0
-}
-
-function formatDate(iso?: string | null): string | null {
-  if (!iso) return null
-  const parsed = new Date(iso)
-  if (Number.isNaN(parsed.getTime())) return null
-  return parsed.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-  })
 }
 
 export function CitizenHome({
@@ -106,7 +82,7 @@ export function CitizenHome({
       {/* 1. High-contrast Emergency Notice */}
       <div className="cz-emergency-banner" role="alert">
         <div>
-          <strong>⚠ {copy.emergencyTitle}</strong>{' '}
+          <strong>{copy.emergencyTitle}</strong>{' '}
           <span>{copy.emergencyDesc}</span>
         </div>
         <a href="tel:112" className="cz-emergency-call">
@@ -280,12 +256,15 @@ export function CitizenHome({
             )}
 
             {!loading && !error && filteredGrievances.length === 0 && (
-              <EmptyState
-                title={t.recentEmptyTitle}
-                description={t.recentEmptyDesc}
-                actionLabel={t.registerPrimary}
-                onAction={() => onStartRegister()}
-              />
+              <>
+                <EmptyState
+                  title={t.recentEmptyTitle}
+                  description={t.recentEmptyDesc}
+                  actionLabel={t.registerPrimary}
+                  onAction={() => onStartRegister()}
+                />
+                {grievances.length === 0 && <CitizenHowItWorks lang={lang} />}
+              </>
             )}
 
             {!loading && !error && filteredGrievances.length > 0 && (
@@ -380,15 +359,20 @@ export function CitizenHome({
                 {copy.noNotifs}
               </p>
             ) : (
-              <ul className="cz-notif-list">
+              <ul className="cz-activity">
                 {grievances.slice(0, 4).map((g) => (
-                  <li
-                    key={g.grievance_id}
-                    className="cz-notif-item"
-                    onClick={() => onOpenTracking(g.grievance_id)}
-                  >
-                    <strong>{g.grievance_id}</strong> — {g.status}
-                    <div className="cz-meta">{g.title}</div>
+                  <li key={g.grievance_id}>
+                    <button
+                      type="button"
+                      className="cz-activity-item"
+                      onClick={() => onOpenTracking(g.grievance_id)}
+                    >
+                      <span className="cz-activity-title">{g.title}</span>
+                      <span className="cz-activity-meta">
+                        <StatusIndicator status={g.status} />
+                        <time dateTime={g.created_at}>{formatDate(g.created_at)}</time>
+                      </span>
+                    </button>
                   </li>
                 ))}
               </ul>

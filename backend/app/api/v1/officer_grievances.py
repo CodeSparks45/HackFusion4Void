@@ -27,6 +27,7 @@ from app.schemas.officer_workspace import (
     OfficerHandoverReportResponse,
     OfficerPinListResponse,
 )
+from app.services.field_verification_service import enforce_resolution_hold
 from app.services.lifecycle_service import (
     get_officer_assigned_grievance_detail,
     list_officer_assigned_grievances,
@@ -47,6 +48,8 @@ from app.services.officer_workspace_service import (
     summarize_grievance_for_officer,
     upload_grievance_evidence,
 )
+
+from app.schemas.lifecycle import OfficerTransitionAction
 
 router = APIRouter(prefix="/api/v1/officer", tags=["officer-grievances"])
 
@@ -145,6 +148,8 @@ def officer_transition_grievance_endpoint(
     db: Session = Depends(get_db),
 ) -> OfficerGrievanceDetailResponse:
     """Transition an assigned grievance to IN_PROGRESS or RESOLVED."""
+    if payload.target_status == OfficerTransitionAction.RESOLVED:
+        enforce_resolution_hold(db, officer=current_officer, grievance_id=grievance_id)
     grievance, active_assignment, history = officer_transition_grievance(
         db,
         officer=current_officer,

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Header, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_roles
+from app.api.deps import get_db, require_roles, require_verified_citizen
 from app.models.grievance import GrievanceStatus
 from app.models.user import User, UserRole
 from app.schemas.grievance import (
@@ -57,7 +57,7 @@ def submit_grievance_endpoint(
     response: Response,
     payload: GrievanceCreateRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    current_citizen: User = Depends(require_roles(UserRole.CITIZEN)),
+    current_citizen: User = Depends(require_verified_citizen),
     db: Session = Depends(get_db),
 ) -> GrievanceCitizenResponse:
     """Create a confirmed citizen grievance idempotently with an immutable policy snapshot."""

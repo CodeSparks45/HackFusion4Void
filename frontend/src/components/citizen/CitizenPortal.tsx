@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { fetchMyReminders, type CitizenReminderNotification } from '../../api/followupClient.ts'
 import { fetchMyGrievances } from '../../api/intakeClient.ts'
 import {
   CITIZEN_STRINGS,
@@ -12,9 +13,13 @@ import { CitizenAssistant } from './CitizenAssistant.tsx'
 import { LanguageSelector } from '../ui/index.ts'
 import { CitizenGrievanceTracking } from './CitizenGrievanceTracking.tsx'
 import { CitizenHome } from './CitizenHome.tsx'
+import { CitizenNotifications } from './CitizenNotifications.tsx'
 import type { DashboardLang } from './citizenDashboardCopy.ts'
+import { POLISH } from './citizenPolishCopy.ts'
+import { classifyBucket } from './citizenStatus.ts'
 import { CitizenSubmissionResult } from './CitizenSubmissionResult.tsx'
 import './citizen.css'
+import './citizen-polish.css'
 
 type CitizenView =
   | 'home'
@@ -56,6 +61,7 @@ export function CitizenPortal({
   const [preset, setPreset] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [reminders, setReminders] = useState<CitizenReminderNotification[]>([])
 
   const currentLocale = i18n.resolvedLanguage ?? i18n.language ?? 'en'
   const dashLang: DashboardLang =
@@ -180,6 +186,22 @@ export function CitizenPortal({
     }
   }, [token])
 
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetchMyReminders(token)
+        if (!cancelled) setReminders(Array.isArray(res?.notifications) ? res.notifications : [])
+      } catch {
+        // Reminders are an extra; the portal works without them.
+        if (!cancelled) setReminders([])
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
   function handleQuickSearch(e: FormEvent) {
     e.preventDefault()
     const id = searchText.trim()
@@ -189,13 +211,24 @@ export function CitizenPortal({
   }
 
   const activeNav = view === 'result' || view === 'register' ? 'conversational' : view
+  const polish = POLISH[dashLang] ?? POLISH.en
 
-  const navItems: {
-    id: CitizenView
-    label: string
-    icon: string
-    badge?: number
-  }[] = [
+  const reportLabel = { en: 'Report an issue', hi: 'शिकायत दर्ज करें', mr: 'तक्रार नोंदवा' }[lang]
+  const notificationsLabel = tr('citizen:navNotifications', { defaultValue: 'Notifications' })
+  const profileLabel = tr('citizen:navProfile', { defaultValue: 'Profile' })
+
+  // Things that need the citizen: a fix waiting for their confirmation, or an unread reminder.
+  const attentionCount =
+    grievances.filter((g) => classifyBucket(g.status) === 'action').length +
+    reminders.filter((r) => !r.is_read).length
+
+  const profileCounts = {
+    filed: grievances.length,
+    open: grievances.filter((g) => classifyBucket(g.status) !== 'resolved').length,
+    fixed: grievances.filter((g) => classifyBucket(g.status) === 'resolved').length,
+  }
+
+  const navItems: { id: CitizenView; label: string; icon: string; badge?: number }[] = [
     {
       id: 'home',
       label: tr('citizen:navHome', { defaultValue: 'Home' }),
@@ -203,7 +236,7 @@ export function CitizenPortal({
     },
     {
       id: 'conversational',
-      label: { en: 'Report an issue', hi: 'शिकायत दर्ज करें', mr: 'तक्रार नोंदवा' }[lang],
+      label: reportLabel,
       icon: 'M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H8l-4 3V6a1 1 0 0 1 1-1z',
     },
     {
@@ -213,35 +246,149 @@ export function CitizenPortal({
     },
     {
       id: 'notifications',
-      label: tr('citizen:navNotifications', { defaultValue: 'Notifications' }),
+      label: notificationsLabel,
       icon: 'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9zm-4.27 12a2 2 0 0 1-3.46 0',
-      badge: grievances.length,
+      badge: attentionCount,
     },
     {
       id: 'profile',
-      label: tr('citizen:navProfile', { defaultValue: 'Profile' }),
+      label: profileLabel,
       icon: 'M20 21a8 8 0 1 0-16 0M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
     },
   ]
 
+  const bellPath = 'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9zm-4.27 12a2 2 0 0 1-3.46 0'
+
   return (
-    <div
-      className={`cz-app ${sidebarCollapsed ? 'is-collapsed' : ''}`} dir={dashLang === 'ur' ? 'rtl' : 'ltr'} > {/* Mobile drawer backdrop */} <div className={`cz-drawer-backdrop ${mobileDrawerOpen ? 'is-open' : ''}`}
+    <div className={`cz-app ${sidebarCollapsed ? 'is-collapsed' : ''}`} dir={dashLang === 'ur' ? 'rtl' : 'ltr'}>
+      {/* Mobile drawer backdrop */}
+      <div
+        className={`cz-drawer-backdrop ${mobileDrawerOpen ? 'is-open' : ''}`}
         onClick={() => setMobileDrawerOpen(false)}
         aria-hidden="true"
       />
 
       {/* Collapsible desktop sidebar + mobile drawer */}
       <aside
-        className={`cz-sidebar ${mobileDrawerOpen ? 'is-drawer-open' : ''}`} aria-label={tr('citizen:navigationLabel', { defaultValue: 'Citizen navigation' })} > <div className="cz-sidebar-top"> <div className="cz-brand-row"> <div className="cz-brand"> <span className="cz-logo-badge" aria-hidden="true"> <svg className="cz-logo-mark" viewBox="0 0 36 20" fill="currentColor"> <path d="M2 18L10 2l6 10 6-10 8 16h-6l-2-5-6 5-6-5-2 5H2z" /> </svg> </span> <div className="cz-brand-text"> <h1 className="cz-brand-title">HackFusion</h1> <div className="cz-brand-sub">{tr('citizen:portalTitle', { defaultValue: 'Citizen Portal' })}</div> </div> </div>  <button type="button" className="cz-collapse-btn" aria-label={ sidebarCollapsed ? tr('common:expandSidebar', { defaultValue: 'Expand sidebar' }) : tr('common:collapseSidebar', { defaultValue: 'Collapse sidebar' }) } onClick={() => setSidebarCollapsed((c) => !c)} > {sidebarCollapsed ? '»' : '«'} </button> </div>  <nav className="cz-nav-group"> {navItems.map((item) => ( <button key={item.id} type="button" className="cz-nav-item" title={item.label} aria-current={activeNav === item.id ? 'page' : undefined} onClick={() => { setView(item.id); setMobileDrawerOpen(false) }} > <span className="cz-nav-left"> <svg className="cz-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" > <path d={item.icon} /> </svg> <span className="cz-nav-label">{item.label}</span> </span> {item.badge !== undefined && item.badge > 0 && ( <span className="cz-nav-badge">{item.badge}</span> )} </button> ))} </nav> </div>  <div className="cz-sidebar-footer"> <div className="cz-user-chip"> <span className="cz-avatar" aria-hidden="true">{avatarLetter}</span> <div className="cz-user-meta"> <div className="cz-user-name">{displayName}</div> <div className="cz-user-email">{userEmail}</div> </div> </div> <button type="button" className="cz-signout-btn" onClick={onSignOut}> <span className="cz-signout-label">{tr('common:signOut', { defaultValue: 'Sign Out' })}</span> </button> </div> </aside>  {/* Main Content Column */} <div className="cz-main"> <header className="cz-topbar"> <div className="cz-topbar-left"> <button type="button" className="cz-mobile-menu-btn" aria-label={tr('common:openMenu', { defaultValue: 'Open menu' })} onClick={() => setMobileDrawerOpen(true)} > ☰ </button> <div className="cz-topbar-greeting"> <h1>{tr('citizen:greeting', { name: displayName, defaultValue: `Namaste, ${displayName}` })}</h1>
-              <p>{tr('citizen:homeSubtitle', { defaultValue: 'Track and manage your civic grievances in one place.' })}</p>
+        className={`cz-sidebar ${mobileDrawerOpen ? 'is-drawer-open' : ''}`}
+        aria-label={tr('citizen:navigationLabel', { defaultValue: 'Citizen navigation' })}
+      >
+        <div className="cz-sidebar-top">
+          <div className="cz-brand-row">
+            <div className="cz-brand">
+              <span className="cz-logo-badge" aria-hidden="true">
+                <svg className="cz-logo-mark" viewBox="0 0 36 20" fill="currentColor">
+                  <path d="M2 18L10 2l6 10 6-10 8 16h-6l-2-5-6 5-6-5-2 5H2z" />
+                </svg>
+              </span>
+              <div className="cz-brand-text">
+                <h1 className="cz-brand-title">HackFusion</h1>
+                <div className="cz-brand-sub">
+                  {tr('citizen:portalTitle', { defaultValue: 'Citizen Portal' })}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="cz-collapse-btn"
+              aria-label={
+                sidebarCollapsed
+                  ? tr('common:expandSidebar', { defaultValue: 'Expand sidebar' })
+                  : tr('common:collapseSidebar', { defaultValue: 'Collapse sidebar' })
+              }
+              onClick={() => setSidebarCollapsed((c) => !c)}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={sidebarCollapsed ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /></svg>
+            </button>
+          </div>
+
+          <nav className="cz-nav-group">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="cz-nav-item"
+                title={item.label}
+                aria-current={activeNav === item.id ? 'page' : undefined}
+                onClick={() => {
+                  setView(item.id)
+                  setMobileDrawerOpen(false)
+                }}
+              >
+                <span className="cz-nav-left">
+                  <svg
+                    className="cz-nav-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d={item.icon} />
+                  </svg>
+                  <span className="cz-nav-label">{item.label}</span>
+                </span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span className="cz-nav-badge">{item.badge}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="cz-sidebar-footer">
+          <div className="cz-user-chip">
+            <span className="cz-avatar" aria-hidden="true">
+              {avatarLetter}
+            </span>
+            <div className="cz-user-meta">
+              <div className="cz-user-name">{displayName}</div>
+              <div className="cz-user-email">{userEmail}</div>
+            </div>
+          </div>
+          <button type="button" className="cz-signout-btn" onClick={onSignOut}>
+            <span className="cz-signout-label">{tr('common:signOut', { defaultValue: 'Sign Out' })}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main content column */}
+      <div className="cz-main">
+        <header className="cz-topbar">
+          <div className="cz-topbar-left">
+            <button
+              type="button"
+              className="cz-mobile-menu-btn"
+              aria-label={tr('common:openMenu', { defaultValue: 'Open menu' })}
+              onClick={() => setMobileDrawerOpen(true)}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+            <div className="cz-topbar-greeting">
+              <h1>{tr('citizen:greeting', { name: displayName, defaultValue: `Namaste, ${displayName}` })}</h1>
+              <p>
+                {tr('citizen:homeSubtitle', {
+                  defaultValue: 'Track and manage your civic grievances in one place.',
+                })}
+              </p>
             </div>
           </div>
 
           <div className="cz-topbar-actions">
-            <button type="button" className="db-tab report-btn" onClick={() => { setPreset(''); setView('conversational') }}>
-              {{ en: 'Report an issue', hi: 'शिकायत दर्ज करें', mr: 'तक्रार नोंदवा' }[lang]}
+            <button
+              type="button"
+              className="db-tab report-btn"
+              onClick={() => {
+                setPreset('')
+                setView('conversational')
+              }}
+            >
+              {reportLabel}
             </button>
+
             <form className="cz-search-form" onSubmit={handleQuickSearch}>
               <input
                 type="search"
@@ -261,19 +408,29 @@ export function CitizenPortal({
             <button
               type="button"
               className="cz-icon-btn"
-              aria-label={tr('citizen:navNotifications', { defaultValue: 'Notifications' })}
+              aria-label={notificationsLabel}
               onClick={() => setView('notifications')}
             >
-              <span aria-hidden="true">🔔</span>
-              {grievances.length > 0 && (
-                <span className="cz-bell-dot">{grievances.length}</span>
-              )}
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d={bellPath} />
+              </svg>
+              {attentionCount > 0 && <span className="cz-bell-dot">{attentionCount}</span>}
             </button>
 
             <button
               type="button"
               className="cz-icon-btn"
-              aria-label={tr('citizen:navProfile', { defaultValue: 'Profile' })}
+              aria-label={profileLabel}
               onClick={() => setView('profile')}
             >
               <span className="cz-avatar" style={{ width: '30px', height: '30px' }}>
@@ -330,53 +487,86 @@ export function CitizenPortal({
           )}
 
           {(view === 'conversational' || view === 'register') && (
-            <CitizenAssistant preset={preset} token={token} userEmail={userEmail} userName={displayName}
-              lang={lang} grievances={grievances}
-              onOpen={(id) => { setTrackingId(id); setView('track') }}
-              onSubmitted={(next) => { setReceipt(next); setTrackingId(next.grievance_id); void loadGrievances(); setView('result') }} />
+            <CitizenAssistant
+              preset={preset}
+              token={token}
+              userEmail={userEmail}
+              userName={displayName}
+              lang={lang}
+              grievances={grievances}
+              onOpen={(id) => {
+                setTrackingId(id)
+                setView('track')
+              }}
+              onSubmitted={(next) => {
+                setReceipt(next)
+                setTrackingId(next.grievance_id)
+                void loadGrievances()
+                setView('result')
+              }}
+            />
           )}
 
           {view === 'notifications' && (
-            <section className="cz-card">
-              <h2 className="cz-card-title" style={{ marginBottom: '0.85rem' }}>
-                {tr('citizen:navNotifications', { defaultValue: 'Notifications' })}
-              </h2>
-              {grievances.length === 0 ? (
-                <p className="cz-meta">
-                  {tr('citizen:noNotifications', { defaultValue: 'No notifications yet.' })}
-                </p>
-              ) : (
-                <ul className="cz-notif-list">
-                  {grievances.map((g) => (
-                    <li
-                      key={g.grievance_id}
-                      className="cz-notif-item"
-                      onClick={() => {
-                        setTrackingId(g.grievance_id)
-                        setView('track')
-                      }}
-                    >
-                      <strong>{g.grievance_id}</strong> — {g.status}
-                      <div className="cz-meta">{g.title}</div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <CitizenNotifications
+              lang={dashLang}
+              grievances={grievances}
+              reminders={reminders}
+              loading={loading}
+              onOpen={(id) => {
+                setTrackingId(id)
+                setView('track')
+              }}
+              onReport={() => {
+                setPreset('')
+                setView('conversational')
+              }}
+            />
           )}
 
           {view === 'profile' && (
-            <section className="cz-card" style={{ maxWidth: '520px' }}>
-              <h2 className="cz-card-title" style={{ marginBottom: '0.85rem' }}>
-                {tr('citizen:navProfile', { defaultValue: 'Profile' })}
-              </h2>
-              <p>
-                <strong>{tr('common:nameLabel', { defaultValue: 'Name' })}:</strong> {displayName}
-              </p>
-              <p>
-                <strong>{tr('common:emailLabel', { defaultValue: 'Email' })}:</strong> {userEmail}
-              </p>
-              <div style={{ marginTop: '1rem' }}>
+            <section className="cz-page" aria-labelledby="cz-profile-h">
+              <header className="cz-page-head">
+                <h2 id="cz-profile-h" className="cz-page-title">
+                  {polish.profileTitle}
+                </h2>
+                <p className="cz-page-lead">{polish.profileLead}</p>
+              </header>
+
+              <div className="cz-profile-id">
+                <span className="cz-avatar cz-avatar-lg" aria-hidden="true">
+                  {avatarLetter}
+                </span>
+                <dl className="cz-profile-fields">
+                  <div>
+                    <dt>{polish.nameLabel}</dt>
+                    <dd>{displayName}</dd>
+                  </div>
+                  <div>
+                    <dt>{polish.emailLabel}</dt>
+                    <dd>{userEmail}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <dl className="cz-profile-stats">
+                <div>
+                  <dt>{polish.statFiled}</dt>
+                  <dd>{profileCounts.filed}</dd>
+                </div>
+                <div>
+                  <dt>{polish.statOpen}</dt>
+                  <dd>{profileCounts.open}</dd>
+                </div>
+                <div>
+                  <dt>{polish.statFixed}</dt>
+                  <dd>{profileCounts.fixed}</dd>
+                </div>
+              </dl>
+
+              <p className="cz-page-lead">{polish.privacyNote}</p>
+
+              <div>
                 <button type="button" className="cz-signout-btn" onClick={onSignOut}>
                   {tr('common:signOut', { defaultValue: 'Sign Out' })}
                 </button>

@@ -122,6 +122,12 @@ def _register_and_login_citizen(client: TestClient, email: str, password: str = 
         json={"email": email, "full_name": "Intake Citizen", "password": password},
     )
     assert r_reg.status_code == 201, r_reg.text
+    from app.services.email_otp_service import get_last_mock_otp_for_test
+
+    otp = get_last_mock_otp_for_test(email)
+    if otp is not None:
+        vr = client.post("/api/v1/auth/verify-email", json={"email": email, "otp": otp})
+        assert vr.status_code == 200, vr.text
     r_log = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert r_log.status_code == 200, r_log.text
     client.cookies.clear()

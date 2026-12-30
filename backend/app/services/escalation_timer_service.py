@@ -33,7 +33,7 @@ from app.models.grievance_assignment import (
     GrievanceAssignment,
 )
 from app.models.policy_version import GrievancePolicyReconciliation, GrievancePolicyState
-from app.models.user import User, UserRole
+from app.models.user import OfficerLevel, User, UserRole
 from app.schemas.audit import AuditMetadataBase, register_audit_event_schema
 from app.services.audit_service import add_success_audit
 
@@ -312,9 +312,22 @@ def _reassign_on_escalation(
     if current_officer_id is not None:
         candidates_stmt = candidates_stmt.where(User.user_id != current_officer_id)
 
-    new_officer = db.scalar(candidates_stmt)
+    # Escalation moves the case UP: a supervisor level takes it first, a senior officer takes
+    # the final level. If no supervisor exists, a senior may take the supervisor step.
+    wanted_levels = (
+        [OfficerLevel.SUPERVISOR.value, OfficerLevel.SENIOR.value]
+        if to_level == EscalationLevel.SUPERVISOR.value
+        else [OfficerLevel.SENIOR.value]
+    )
+    new_officer = None
+    for wanted in wanted_levels:
+        new_officer = db.scalar(candidates_stmt.where(User.officer_level == wanted))
+        if new_officer is not None:
+            break
     if new_officer is None:
-        return current_officer_id
+        # No officer of the right level is available. Keep the current owner and let the
+        # notification go to an admin so a person decides who takes over.
+        return None
 
     for row in active_assignments:
         row.is_active = False

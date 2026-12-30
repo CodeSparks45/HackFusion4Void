@@ -29,6 +29,8 @@ import {
   ResolutionRecommendationPanel,
   type CaseContextSummary,
 } from '../ResolutionRecommendationPanel.tsx'
+import { EscalationTimelinePanel } from './EscalationTimelinePanel.tsx'
+import { RepairProofPanel } from './RepairProofPanel.tsx'
 import { WorkflowOrchestrationPanel } from '../WorkflowOrchestrationPanel.tsx'
 import { TaskDependencyPanel } from '../routing/TaskDependencyPanel.tsx'
 import {
@@ -833,6 +835,21 @@ export function OfficerGrievanceDetailPanel({
                     )}
                   </div>
                 </div>
+
+                <EscalationTimelinePanel
+                  token={token}
+                  grievanceId={detail.grievance_id}
+                  refreshKey={`${detail.status}-${detail.status_history?.length ?? 0}`}
+                />
+
+                {role === 'OFFICER' && (
+                  <RepairProofPanel
+                    token={token}
+                    grievanceId={detail.grievance_id}
+                    evidence={evidenceList}
+                    onEvidenceAdded={(rec) => setEvidenceList((prev) => [rec, ...prev])}
+                  />
+                )}
 
                 <h3 style={{ margin: '0 0 0.65rem', fontSize: '1rem' }}>
                   {t('officer:updateStatusHeading')}

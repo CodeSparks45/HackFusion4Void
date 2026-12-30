@@ -1,7 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../i18n/index.ts'
-import { ApiClientError, loginCitizen, registerCitizen } from '../api/intakeClient.ts'
+import {
+  ApiClientError,
+  isMfaChallenge,
+  loginCitizen,
+  registerCitizen,
+} from '../api/intakeClient.ts'
 import type { AuthTokenResponse } from '../types/intake.ts'
 import { Button, Input, Tabs } from './ui/index.ts'
 
@@ -37,10 +42,22 @@ export function AuthPanel({
       if (mode === 'register') {
         await registerCitizen(email.trim(), fullName.trim(), password)
         const session = await loginCitizen(email.trim(), password)
+        if (isMfaChallenge(session)) {
+          setError(
+            'Two-step verification is required for Officer and Admin accounts. Please use the Official Portal.',
+          )
+          return
+        }
         setNotice(t('auth:accountCreatedNotice'))
         onAuthenticated(session)
       } else {
         const session = await loginCitizen(email.trim(), password)
+        if (isMfaChallenge(session)) {
+          setError(
+            'Two-step verification is required for Officer and Admin accounts. Please use the Official Portal.',
+          )
+          return
+        }
         onAuthenticated(session)
       }
     } catch (err) {

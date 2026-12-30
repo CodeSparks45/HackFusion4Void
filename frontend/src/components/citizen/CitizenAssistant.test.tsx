@@ -92,7 +92,7 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     vi.restoreAllMocks()
   })
 
-  it('automatically triggers debounced AI triage, shows AI Summary Card, supports Edit and Continue to Location', async () => {
+  it('analyses only after Submit, shows the understood card with pencils, and continues to Location', async () => {
     const spy = vi.spyOn(intakeClient, 'autoTriageComplaint').mockResolvedValue({
       auto_filled: true,
       title: 'No water supply at residence',
@@ -120,15 +120,16 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     )
 
     const textarea = screen.getByLabelText('Describe the problem, or tap the mic and speak')
-    fireEvent.change(textarea, { target: { value: 'Mere ghar mein paani nahi' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-    })
-    expect(spy).not.toHaveBeenCalled()
-
     fireEvent.change(textarea, { target: { value: 'Mere ghar mein paani nahi aa raha.' } })
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    // Typing alone never calls the service.
+    expect(spy).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
 
     expect(spy).toHaveBeenCalledTimes(1)
@@ -138,9 +139,14 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     expect(summaryCard).toHaveTextContent('No water supply at residence')
     expect(summaryCard).toHaveTextContent('92%')
 
-    // Edit reveals manual fields without clearing complaint
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-    expect(screen.getByLabelText('Short title')).toHaveValue('No water supply at residence')
+    // The pencil next to the title edits it in place.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'No water since morning' } })
+    expect(screen.getByLabelText('Title')).toHaveValue('No water since morning')
+
+    // The pencil next to the department opens the category picker without clearing the complaint.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit department' }))
+    expect(screen.getByLabelText('Short title')).toHaveValue('No water since morning')
 
     // Continue navigates directly to Step 2 (Location)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -176,9 +182,9 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
 
     const textarea = screen.getByLabelText('Describe the problem, or tap the mic and speak')
     fireEvent.change(textarea, { target: { value: 'Something is broken near my house.' } })
-
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
 
     expect(screen.queryByRole('region', { name: 'AI Triage Summary' })).not.toBeInTheDocument()
@@ -217,14 +223,16 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     const textarea = screen.getByLabelText('Describe the problem, or tap the mic and speak')
     fireEvent.change(textarea, { target: { value: 'Complaint A about street water pipe leak' } })
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
     expect(spy).toHaveBeenCalledTimes(1)
 
     // Change to Complaint B before A resolves
     fireEvent.change(textarea, { target: { value: 'Complaint B about broken transformer pole' } })
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
     expect(spy).toHaveBeenCalledTimes(2)
 
@@ -290,7 +298,8 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     const textarea = screen.getByLabelText('Describe the problem, or tap the mic and speak')
     fireEvent.change(textarea, { target: { value: 'Mere ghar mein paani nahi aa raha.' } })
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
     expect(spy).toHaveBeenCalledTimes(1)
 
@@ -311,7 +320,7 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     expect(screen.getByLabelText('Short title')).toHaveValue('Manual water title')
   })
 
-  it('enforces 15 trimmed-character minimum threshold before triggering triage', async () => {
+  it('needs at least 5 trimmed characters before the Submit button works', async () => {
     const spy = vi.spyOn(intakeClient, 'autoTriageComplaint').mockResolvedValue({
       auto_filled: true,
       title: 'Threshold met title',
@@ -339,22 +348,21 @@ describe('CitizenAssistant Phase 1 AI auto-triage', () => {
     )
 
     const textarea = screen.getByLabelText('Describe the problem, or tap the mic and speak')
-    // 14 trimmed characters + padding spaces -> must NOT trigger
-    fireEvent.change(textarea, { target: { value: '   12345678901234   ' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000)
-    })
+    // Fewer than 5 trimmed characters: the Submit button stays disabled.
+    fireEvent.change(textarea, { target: { value: '   abcd   ' } })
+    expect(screen.getByRole('button', { name: 'Submit for analysis' })).toBeDisabled()
     expect(spy).not.toHaveBeenCalled()
 
-    // Exactly 15 trimmed characters -> triggers once after debounce
-    fireEvent.change(textarea, { target: { value: '123456789012345' } })
+    // 5 trimmed characters: enabled, and calls once.
+    fireEvent.change(textarea, { target: { value: '  abcde  ' } })
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(850)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await Promise.resolve()
     })
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('cancels pending debounce and ignores late response after unmount', async () => {
+  it('never calls the service on its own, even after unmount', async () => {
     const spy = vi.spyOn(intakeClient, 'autoTriageComplaint')
     const { unmount } = render(
       <CitizenAssistant

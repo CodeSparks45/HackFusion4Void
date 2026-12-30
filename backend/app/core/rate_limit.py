@@ -208,6 +208,24 @@ register_rate_limiter = SlidingWindowRateLimiter(
     max_keys=settings.rate_limit_max_keys,
 )
 
+email_otp_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.email_otp_rate_limit_max_attempts,
+    window_seconds=settings.email_otp_rate_limit_window_seconds,
+    max_keys=settings.rate_limit_max_keys,
+)
+
+email_otp_ip_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.email_otp_ip_rate_limit_max_attempts,
+    window_seconds=settings.email_otp_ip_rate_limit_window_seconds,
+    max_keys=settings.rate_limit_max_keys,
+)
+
+mfa_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.mfa_rate_limit_max_attempts,
+    window_seconds=settings.mfa_rate_limit_window_seconds,
+    max_keys=settings.rate_limit_max_keys,
+)
+
 
 def reset_rate_limiters() -> None:
     """Sync rate limiters with current settings and clear buckets (useful in tests)."""
@@ -226,6 +244,58 @@ def reset_rate_limiters() -> None:
         window_seconds=settings.register_rate_limit_window_seconds,
         max_keys=settings.rate_limit_max_keys,
     )
+    email_otp_rate_limiter.reconfigure(
+        max_requests=settings.email_otp_rate_limit_max_attempts,
+        window_seconds=settings.email_otp_rate_limit_window_seconds,
+        max_keys=settings.rate_limit_max_keys,
+    )
+    email_otp_ip_rate_limiter.reconfigure(
+        max_requests=settings.email_otp_ip_rate_limit_max_attempts,
+        window_seconds=settings.email_otp_ip_rate_limit_window_seconds,
+        max_keys=settings.rate_limit_max_keys,
+    )
+    mfa_rate_limiter.reconfigure(
+        max_requests=settings.mfa_rate_limit_max_attempts,
+        window_seconds=settings.mfa_rate_limit_window_seconds,
+        max_keys=settings.rate_limit_max_keys,
+    )
+
+
+def enforce_mfa_rate_limit(request: Request, challenge_prefix: str) -> None:
+    """Rate-limit MFA challenge verification/enrollment by client IP and challenge prefix."""
+    client_ip = extract_client_ip(request)
+    allowed, retry_after, should_audit = mfa_rate_limiter.check_and_record_with_threshold(
+        f"mfa:{client_ip}:{challenge_prefix[:16]}"
+    )
+    if not allowed:
+        raise RateLimitExceededError(
+            detail="Too many MFA verification attempts. Please sign in again later.",
+            retry_after=retry_after,
+            should_audit_block=should_audit,
+        )
+
+
+def enforce_email_otp_rate_limit(request: Request, normalized_email: str) -> None:
+    """Enforce per-IP and per-(IP, email) limits on OTP verify/resend endpoints."""
+    client_ip = extract_client_ip(request)
+    ip_allowed, ip_retry_after, ip_should_audit = email_otp_ip_rate_limiter.check_and_record_with_threshold(
+        f"email-otp-ip:{client_ip}"
+    )
+    if not ip_allowed:
+        raise RateLimitExceededError(
+            detail="Too many verification requests from this address. Please try again later.",
+            retry_after=ip_retry_after,
+            should_audit_block=ip_should_audit,
+        )
+    allowed, retry_after, should_audit = email_otp_rate_limiter.check_and_record_with_threshold(
+        f"email-otp:{client_ip}:{normalized_email}"
+    )
+    if not allowed:
+        raise RateLimitExceededError(
+            detail="Too many verification attempts for this account. Please try again later.",
+            retry_after=retry_after,
+            should_audit_block=should_audit,
+        )
 
 
 def enforce_login_rate_limit(request: Request, normalized_email: str) -> None:

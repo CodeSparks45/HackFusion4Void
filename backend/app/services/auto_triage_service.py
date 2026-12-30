@@ -1,6 +1,7 @@
 """Phase 1 zero-friction citizen AI auto-triage service (uses existing LLMGateway)."""
 
 from dataclasses import dataclass
+import logging
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -13,13 +14,17 @@ from app.ai import (
     LLMGateway,
     redact_grievance_text,
 )
+from app.ai.errors import sanitize_error_message
 from app.models.audit_log import AuditAgentName
 from app.models.category_master import GrievanceCategoryMaster
 from app.models.policy_version import PolicyCategory
+from app.services.auto_triage_rules import rule_based_matches, rule_based_triage
 from app.services.active_policy_resolver import (
     ActivePolicyNotFoundError,
     get_active_policy_version,
 )
+
+logger = logging.getLogger(__name__)
 
 AUTO_TRIAGE_CONFIDENCE_THRESHOLD = 0.70
 _VALID_PRIORITIES = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
@@ -35,6 +40,8 @@ class AutoTriageSecondaryModelOutput(BaseModel):
     category_id: str = Field(min_length=1, max_length=32)
     priority: str = Field(min_length=3, max_length=16)
     confidence: float = Field(ge=0.0, le=1.0)
+    # Faithful 1-2 sentence English summary of what the citizen said. Optional so older outputs still validate.
+    summary: str | None = Field(default=None, max_length=400)
 
 
 class AutoTriageModelOutput(BaseModel):
@@ -74,6 +81,17 @@ class AutoTriageSecondaryIssue(BaseModel):
     needs_review: bool = False
 
 
+class AlsoInvolves(BaseModel):
+    """A second issue named in the same complaint, with the department that would handle it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str
+    category: str
+    department_code: str | None = None
+    department_name: str | None = None
+
+
 class AutoTriageResponse(BaseModel):
     """Validated AI auto-triage response with safe manual fallback semantics."""
 
@@ -81,6 +99,7 @@ class AutoTriageResponse(BaseModel):
 
     auto_filled: bool
     title: str | None = None
+    description: str | None = None
     category_id: str | None = None
     category: str | None = None
     subcategory: str | None = None
@@ -91,6 +110,10 @@ class AutoTriageResponse(BaseModel):
     needs_manual_input: bool = True
     fallback_reason: str | None = None
     additional_issues: list[AutoTriageSecondaryIssue] = Field(default_factory=list)
+    # "AI" = model result; "RULES" = built-in keyword backup used when the model was unavailable or unsure.
+    source: str = "AI"
+    # Other departments the same complaint also touches, found by reading the whole text.
+    also_involves: list[AlsoInvolves] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -159,6 +182,36 @@ def _fallback(reason: str, confidence: float = 0.0) -> AutoTriageResponse:
     )
 
 
+def _rules_or_fallback(
+    reason: str,
+    *,
+    cleaned_text: str,
+    categories: dict[str, _VerifiedCategory],
+    ai_confidence: float = 0.0,
+) -> AutoTriageResponse:
+    """Try the built-in keyword rules before asking the citizen to fill everything in by hand."""
+    match = rule_based_triage(cleaned_text, set(categories))
+    if match is None:
+        return _fallback(reason, confidence=ai_confidence)
+    category_id, title, confidence = match
+    cat = categories[category_id]
+    return AutoTriageResponse(
+        auto_filled=True,
+        title=title,
+        description=cleaned_text[:400],
+        category_id=cat.category_id,
+        category=cat.category,
+        subcategory=cat.subcategory,
+        department_code=cat.department_code,
+        department_name=cat.department_name,
+        priority=cat.default_priority if cat.default_priority in _VALID_PRIORITIES else "MEDIUM",
+        confidence=confidence,
+        needs_manual_input=False,
+        fallback_reason=reason,
+        source="RULES",
+    )
+
+
 def _validate_priority(raw_priority: str, cat: _VerifiedCategory) -> str:
     candidate = (raw_priority or "").strip().upper()
     if candidate not in _VALID_PRIORITIES:
@@ -171,6 +224,43 @@ def _validate_priority(raw_priority: str, cat: _VerifiedCategory) -> str:
 
 
 def run_auto_triage(
+    db: Session,
+    *,
+    payload: AutoTriageRequest,
+    llm_gateway: LLMGateway,
+) -> AutoTriageResponse:
+    """Classify a complaint and note every other department it mentions. Never raises."""
+    try:
+        result = _run_auto_triage_core(db, payload=payload, llm_gateway=llm_gateway)
+    except Exception as exc:  # the form must stay usable even if something unexpected breaks
+        logger.exception("auto-triage failed unexpectedly: %s", sanitize_error_message(str(exc)))
+        return _fallback("ai_provider_unavailable")
+    if not result.auto_filled or not result.category_id:
+        return result
+    try:
+        categories = _load_active_categories(db)
+        extras: list[AlsoInvolves] = []
+        seen_departments = {result.department_code}
+        for category_id, _hits in rule_based_matches(payload.complaint_text, set(categories)):
+            cat = categories[category_id]
+            if cat.department_code in seen_departments:
+                continue
+            seen_departments.add(cat.department_code)
+            extras.append(
+                AlsoInvolves(
+                    category_id=cat.category_id,
+                    category=cat.category,
+                    department_code=cat.department_code,
+                    department_name=cat.department_name,
+                )
+            )
+        result.also_involves = extras[:3]
+    except Exception:
+        logger.exception("auto-triage could not read extra departments")
+    return result
+
+
+def _run_auto_triage_core(
     db: Session,
     *,
     payload: AutoTriageRequest,
@@ -196,7 +286,9 @@ def run_auto_triage(
         "allowed list, and if the complaint describes multiple distinct actionable civic issues "
         "(for example water leak + road damage + streetlight outage), list each secondary issue in "
         "additional_issues (max 5). Never invent a category_id. Generate concise clear English "
-        "titles (5-80 characters), priority (LOW, MEDIUM, HIGH, or CRITICAL), and confidence (0.0-1.0).\n\n"
+        "titles (5-80 characters), priority (LOW, MEDIUM, HIGH, or CRITICAL), confidence (0.0-1.0), "
+        "and a summary: one or two plain English sentences restating only what the citizen said. "
+        "Never add facts that are not in the complaint.\n\n"
         f"Preferred language hint: {lang_hint}\n"
         f"Allowed categories:\n{taxonomy_lines}\n\n"
         f"Citizen complaint:\n{redacted_text}"
@@ -221,23 +313,46 @@ def run_auto_triage(
 
     try:
         ai_resp = llm_gateway.execute_structured(request)
-    except (AIGatewayError, Exception):
-        return _fallback("ai_provider_unavailable")
+    except (AIGatewayError, Exception) as exc:
+        # Never hide why the AI failed: log the error type and a secret-free message for operators.
+        logger.warning(
+            "auto-triage AI call failed (%s): %s",
+            type(exc).__name__,
+            sanitize_error_message(str(exc)),
+        )
+        return _rules_or_fallback(
+            "ai_provider_unavailable", cleaned_text=cleaned_text, categories=categories
+        )
 
     parsed = ai_resp.output
     if not isinstance(parsed, AutoTriageModelOutput):
-        return _fallback("invalid_ai_output")
+        return _rules_or_fallback("invalid_ai_output", cleaned_text=cleaned_text, categories=categories)
 
     cat = categories.get(parsed.category_id.strip())
     if cat is None:
-        return _fallback("invalid_category_from_ai", confidence=parsed.confidence)
+        return _rules_or_fallback(
+            "invalid_category_from_ai",
+            cleaned_text=cleaned_text,
+            categories=categories,
+            ai_confidence=parsed.confidence,
+        )
 
     if parsed.confidence < AUTO_TRIAGE_CONFIDENCE_THRESHOLD:
-        return _fallback("low_confidence", confidence=parsed.confidence)
+        return _rules_or_fallback(
+            "low_confidence",
+            cleaned_text=cleaned_text,
+            categories=categories,
+            ai_confidence=parsed.confidence,
+        )
 
     cleaned_title = parsed.title.strip()
     if len(cleaned_title) < 5:
-        return _fallback("invalid_title_from_ai", confidence=parsed.confidence)
+        return _rules_or_fallback(
+            "invalid_title_from_ai",
+            cleaned_text=cleaned_text,
+            categories=categories,
+            ai_confidence=parsed.confidence,
+        )
 
     validated_priority = _validate_priority(parsed.priority, cat)
     validated_additional: list[AutoTriageSecondaryIssue] = []
@@ -276,6 +391,7 @@ def run_auto_triage(
     return AutoTriageResponse(
         auto_filled=True,
         title=cleaned_title[:120],
+        description=(parsed.summary or "").strip()[:400] or None,
         category_id=cat.category_id,
         category=cat.category,
         subcategory=cat.subcategory,
