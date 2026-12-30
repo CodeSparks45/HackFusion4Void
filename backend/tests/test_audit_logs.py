@@ -390,7 +390,7 @@ def test_migration_0005_constraints_triggers_and_postgresql_ddl(tmp_path: Path) 
     assert "0023_phase2_smart_site_location" in revisions
     assert "0024_merge_ext1_ext3_heads" in revisions
     assert "0025_citizen_email_otp" in revisions
-    assert ScriptDirectory.from_config(pg_cfg).get_current_head() == "0026_staff_totp_mfa"
+    assert ScriptDirectory.from_config(pg_cfg).get_current_head() == "0027_ext4_field_verification"
 
     # Downgrade cleanly back to 0004
     command.downgrade(cfg, "0004_phase3_lifecycle")

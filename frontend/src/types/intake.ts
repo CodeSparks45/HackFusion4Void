@@ -270,9 +270,19 @@ export interface CitizenEvidenceUploadResponse {
   }[]
 }
 
+export interface AlsoInvolves {
+  category_id: string
+  category: string
+  department_code?: string | null
+  department_name?: string | null
+}
+
 export interface AutoTriageResponse {
+  also_involves?: AlsoInvolves[]
   auto_filled: boolean
   title: string | null
+  /** AI-written plain summary of the complaint; absent when the keyword backup filled the form. */
+  description?: string | null
   category_id: string | null
   category: string | null
   subcategory: string | null
@@ -282,4 +292,6 @@ export interface AutoTriageResponse {
   confidence: number
   needs_manual_input: boolean
   fallback_reason: string | null
+  /** 'RULES' when the built-in keyword backup filled the form because the AI model was unavailable or unsure. */
+  source?: 'AI' | 'RULES'
 }

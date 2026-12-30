@@ -109,6 +109,7 @@ def test_migration_0026_upgrade_check_and_downgrade(tmp_path: Path) -> None:
     cfg = _make_alembic_config(db_url)
     command.upgrade(cfg, "0025_citizen_email_otp")
     command.upgrade(cfg, "0026_staff_totp_mfa")
+    command.upgrade(cfg, "head")  # later migrations may follow 0026
     command.check(cfg)
     command.downgrade(cfg, "0025_citizen_email_otp")
 

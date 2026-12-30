@@ -170,7 +170,8 @@ describe('CitizenAssistant Phase 3 Secure Image Upload', () => {
     fireEvent.change(screen.getByPlaceholderText(/Describe the problem/i), {
       target: { value: 'Large pothole outside school gate causing traffic.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(screen.getByText('2. Location & Details')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Back/i }))
     expect(screen.getByAltText('Preview of pothole.png')).toBeInTheDocument()
@@ -229,9 +230,10 @@ describe('CitizenAssistant Phase 3 Secure Image Upload', () => {
     })
     fireEvent.change(input, { target: { files: [validJpg] } })
 
-    // Advance past 800ms debounce so AI auto-triage populates category + title
+    // Submit the text so AI auto-triage populates category + title
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(900)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await vi.advanceTimersByTimeAsync(50)
       await Promise.resolve()
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -245,7 +247,7 @@ describe('CitizenAssistant Phase 3 Secure Image Upload', () => {
     fireEvent.change(screen.getByLabelText(/Taluka or tehsil/i), {
       target: { value: 'Nanded' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review and submit' }))
 
     // Step 3: confirm checkbox and submit
     fireEvent.click(screen.getByRole('checkbox'))
@@ -268,5 +270,91 @@ describe('CitizenAssistant Phase 3 Secure Image Upload', () => {
     expect(onSubmitted).toHaveBeenCalledWith({ grievance_id: 'grv-img-1' })
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect(uploadSpy).toHaveBeenCalledTimes(2)
+  })
+
+  async function reachStepThreeWithPhoto(aiConfidence: number) {
+    vi.useFakeTimers()
+    vi.spyOn(intakeClient, 'autoTriageComplaint').mockResolvedValue({
+      auto_filled: true,
+      title: 'Broken road near school',
+      category_id: 'C001',
+      category: 'Roads & Footpaths',
+      subcategory: 'Potholes',
+      department_code: 'D001',
+      department_name: 'Public Works',
+      priority: 'HIGH',
+      confidence: 0.92,
+      needs_manual_input: false,
+      fallback_reason: null,
+    })
+    const photo = new File([new Uint8Array([255, 216, 255])], 'fake.jpg', { type: 'image/jpeg' })
+    vi.spyOn(intakeClient, 'analyzeIntakeImages').mockResolvedValue({
+      items: [
+        {
+          filename: 'fake.jpg',
+          content_type: 'image/jpeg',
+          size_bytes: photo.size,
+          visual_summary: 'A road with a hole',
+          detected_issue_tags: [],
+          suggested_category_hint: null,
+          authenticity_status: 'SUSPECTED_AI_GENERATED',
+          provenance_risk: 'HIGH',
+          confidence: aiConfidence,
+          provenance_signals: [],
+          advisory_note: 'x',
+          classification: 'LIKELY_AI_GENERATED',
+          ai_confidence: aiConfidence,
+        },
+      ],
+      overall_provenance_risk: 'HIGH',
+      advisory_note: 'Advisory',
+    })
+
+    render(<CitizenAssistant token="tok" lang="en" grievances={[]} onSubmitted={() => {}} />)
+    fireEvent.change(screen.getByPlaceholderText(/Describe the problem/i), {
+      target: { value: 'Large pothole outside school gate causing traffic.' },
+    })
+    const input = document.getElementById('citizen-evidence-upload') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [photo] } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+      await vi.advanceTimersByTimeAsync(50)
+      await Promise.resolve()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.change(screen.getByLabelText(/Street or road/i), { target: { value: 'Station Road' } })
+    fireEvent.change(screen.getByLabelText(/Area or locality/i), { target: { value: 'Shivajinagar' } })
+    fireEvent.change(screen.getByLabelText(/Taluka or tehsil/i), { target: { value: 'Nanded' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review and submit' }))
+    fireEvent.click(screen.getByRole('checkbox'))
+  }
+
+  it('blocks submit while a photo looks AI-generated with high confidence, until it is removed', async () => {
+    await reachStepThreeWithPhoto(0.9)
+
+    const submit = screen.getByRole('button', { name: 'Confirm & Submit' })
+    expect(submit).toBeDisabled()
+    expect(screen.getAllByText(/looks AI-generated/i).length).toBeGreaterThan(0)
+
+    // The photo list lives on Step 1: go back, remove the photo, then return to Step 3.
+    fireEvent.click(screen.getByRole('button', { name: /Back/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Back/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove fake.jpg' }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review and submit' }))
+    const box = screen.getByRole('checkbox') as HTMLInputElement
+    if (!box.checked) fireEvent.click(box)
+    expect(screen.getByRole('button', { name: 'Confirm & Submit' })).not.toBeDisabled()
+  })
+
+  it('only warns, and still allows submit, when AI-generated confidence is below the block level', async () => {
+    await reachStepThreeWithPhoto(0.8)
+
+    expect(screen.getByRole('button', { name: 'Confirm & Submit' })).not.toBeDisabled()
+    expect(screen.getByText(/avoid attaching AI-generated images/i)).toBeInTheDocument()
+    expect(screen.queryByText(/cannot submit until/i)).not.toBeInTheDocument()
   })
 })

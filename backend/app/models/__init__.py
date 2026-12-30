@@ -59,6 +59,7 @@ from app.models.grievance_assignment import (
     GrievanceAssignment,
 )
 from app.models.grievance_history import MockGrievanceHistory
+from app.models.field_verification import EvidenceFingerprint, RepairVerification
 from app.models.officer_workspace import (
     GrievanceEvidence,
     OfficerAcknowledgment,
@@ -164,6 +165,8 @@ __all__ = [
     "GrievanceEvidence",
     "GrievanceLanguage",
     "OfficerAcknowledgment",
+    "EvidenceFingerprint",
+    "RepairVerification",
     "OfficerCaseNote",
     "OfficerNoteType",
     "OfficerPin",

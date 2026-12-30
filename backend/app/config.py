@@ -22,6 +22,12 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str | None = None
     jwt_algorithm: str = "HS256"
+    # Extension 4: when true, an officer must run the repair evidence check before marking RESOLVED.
+    field_verification_required: bool = False
+    # Extension 7: seconds between automatic missed-deadline checks (0 turns the loop off).
+    escalation_sweep_interval_seconds: int = Field(default=0, ge=0, le=86400)
+    # Extension 7 demo only: lets an admin run the deadline check as of a chosen time.
+    allow_simulated_clock: bool = False
     access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
     auth_cookie_name: str = "hf_access_token"
