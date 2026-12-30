@@ -20,6 +20,7 @@ import { LanguageSelector, ToastProvider } from '../ui/index.ts'
 import { OfficerGrievanceDetailPanel } from './OfficerGrievanceDetailPanel.tsx'
 import { OfficerIdCard } from './OfficerIdCard.tsx'
 import { SilentCitizenPanel } from '../SilentCitizenPanel.tsx'
+import { RecurringHotspotsPanel } from '../hotspots/RecurringHotspotsPanel.tsx'
 import './officer.css'
 import './OfficerPortal.css'
 
@@ -31,7 +32,7 @@ const LANES = [
   { id: 'later', name: 'Later', max: Infinity },
 ] as const
 
-const VIEWS = ['Desk', 'All cases', 'Disputed', 'Pinned', 'Handover', 'Notifications', 'Profile'] as const
+const VIEWS = ['Desk', 'All cases', 'Disputed', 'Pinned', 'Hotspots', 'Handover', 'Notifications', 'Profile'] as const
 type View = (typeof VIEWS)[number]
 
 const hoursLeft = (iso: string, now: number) => (Date.parse(iso) - now) / 36e5
@@ -1233,6 +1234,10 @@ export function OfficerPortal({
                   </div>
                 )}
               </section>
+            )}
+
+            {view === 'Hotspots' && (
+              <RecurringHotspotsPanel token={token} role={role} />
             )}
 
             {view === 'Notifications' && (

@@ -23,6 +23,7 @@ import {
   WardHotspotAndExceptionsPanel,
 } from '../routing/AutonomousRoutingWidgets.tsx'
 import { SilentCitizenPanel } from '../SilentCitizenPanel.tsx'
+import { RecurringHotspotsPanel } from '../hotspots/RecurringHotspotsPanel.tsx'
 import { TaskDependencyPanel } from '../routing/TaskDependencyPanel.tsx'
 import { exportCsv, formatIsoDate, isSensitiveField, ragStatus, safeText, type AdminMainSection } from './adminUtils.ts'
 import { NavIcon } from './adminIcons.tsx'
@@ -539,6 +540,7 @@ export function AdminPortal({
                 onSelectGrievance={(gid) => void openGrievanceDetail(gid)}
                 onRefreshParent={() => void loadAll(true)}
               />
+              <RecurringHotspotsPanel token={token} role="ADMIN" />
               <SilentCitizenPanel token={token} role="ADMIN" />
             </>
           )}

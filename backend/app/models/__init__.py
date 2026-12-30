@@ -87,6 +87,7 @@ from app.models.knowledge import (
     KnowledgeSourceOrigin,
 )
 from app.models.email_otp import EmailVerificationOtp
+from app.models.hotspot import PreventiveInspectionOutcome, PreventiveInspectionProposal
 from app.models.mfa import MfaLoginChallenge, UserMfaBackupCode
 from app.models.refresh_token import RefreshToken
 from app.models.policy_version import (
@@ -196,6 +197,8 @@ __all__ = [
     "PolicyLocalRule",
     "PolicyVersion",
     "PolicyVersionStatus",
+    "PreventiveInspectionOutcome",
+    "PreventiveInspectionProposal",
     "validate_policy_lifecycle_transition",
     "RecommendationStatus",
     "RefreshToken",

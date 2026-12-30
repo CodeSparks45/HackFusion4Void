@@ -71,7 +71,7 @@ python3 -m venv .venv
 
 #### Option A — Quick Local SQLite Mode (Recommended for Local Evaluation)
 
-Creates an isolated SQLite database (`backend/local_sqlite_test.db`), runs all Alembic migrations (`0001`–`0019`), ingests synthetic datasets (`20` departments, `30` categories, `800` historical cases) + Markdown SOPs, and seeds local test accounts:
+Creates an isolated SQLite database (`backend/local_sqlite_test.db`), runs all Alembic migrations (`0001`–`0027`), ingests synthetic datasets (`20` departments, `30` categories, `800` historical cases) + Markdown SOPs, and seeds local test accounts:
 
 Windows PowerShell:
 
@@ -187,6 +187,75 @@ npx vitest run --maxWorkers=1
 - **`alembic` or login hits PostgreSQL instead of SQLite:** Set `GRS_DB_MODE=sqlite` in your shell (or `.env`) before running `uvicorn` or CLI scripts.
 - **CORS or cookie refresh issues locally:** Keep frontend on `http://localhost:5173` and backend on `http://localhost:8000`, and leave `AUTH_COOKIE_SECURE` unset (or `false`) for local HTTP.
 - **`pgvector` unavailable locally:** Knowledge Base retrieval automatically falls back to lexical/keyword FTS (`KEYWORD_ONLY_PGVECTOR_UNAVAILABLE`) without crashing.
+- **Login returns `HTTP 500` after pulling latest code:** Run `pip install -r requirements.txt` and `alembic upgrade head` inside `backend/` so migrations `0025` (`citizen_email_otp`), `0026` (`staff_totp_mfa`), and `0027` (`ext6_recurring_hotspots`) are applied to your database.
+- **Resend `403` sandbox error (`only send testing emails`):** Resend's free `onboarding@resend.dev` sender only delivers to the Resend account owner's email until a custom domain is verified. Locally, switch to `EMAIL_PROVIDER=smtp` (Gmail App Password) or `EMAIL_PROVIDER=mock`.
+
+---
+
+## Two-Step Email OTP Authentication Setup
+
+- **Citizens:** 6-digit **Email OTP required during registration only** (unverified accounts are blocked with `403` from submitting grievances; future logins use password only).
+- **Officials (`OFFICER` & `ADMIN`):** Fresh 6-digit **Email OTP required on every login** (no session tokens or cookies are issued before OTP verification; always fails closed in `production`).
+
+> **Security rule:** Never commit `.env`, API keys, or Gmail App Passwords to Git. Share secrets privately or paste them directly into Render's **Environment** tab.
+
+### Choose Your Email Provider in Root `.env`
+
+| Mode | Best For | Env Variables Required |
+|---|---|---|
+| **`mock`** *(default)* | Offline local dev / automated tests | `EMAIL_PROVIDER=mock` |
+| **`smtp`** | Local demos — **free, delivers to ALL email addresses** | `EMAIL_PROVIDER=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USE_TLS=true`, `SMTP_USERNAME`, `SMTP_PASSWORD` (16-char Gmail App Password), `SMTP_FROM_EMAIL` |
+| **`resend`** | **Production / Render Free** (HTTPS port `443`; Render Free blocks SMTP port `587`) | `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` |
+
+Generate `MFA_ENCRYPTION_KEY` (required in production):
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Local dev shortcut (only when `APP_ENV=development` and you want to skip official login OTP while testing unrelated screens):
+
+```env
+MFA_ENFORCE_FOR_STAFF=false
+```
+
+*(In `APP_ENV=production`, `MFA_ENFORCE_FOR_STAFF` is always enforced regardless of this flag.)*
+
+### After Pulling Latest `main` (Teammate Checklist)
+
+```cmd
+git pull
+cd backend
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+set GRS_DB_MODE=sqlite
+.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+Also install/verify frontend dependencies when changed:
+
+```cmd
+cd frontend
+npm ci
+```
+
+---
+
+## Deploying Updates on Render + Vercel
+
+1. **Vercel (Frontend):** Automatically builds `main` (no new frontend env vars required).
+2. **Render (Backend API):**
+   - Set `MFA_ENFORCE_FOR_STAFF=true`, `MFA_ENCRYPTION_KEY`, `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `RESEND_FROM_EMAIL` in **Render → Environment** (never commit secrets).
+   - Run database migrations on Render's PostgreSQL via **Render → Shell** (`alembic upgrade head`) — or prepend `alembic upgrade head && ` to **Settings → Start Command** so migrations run automatically on every deploy.
+   - Verify `GET https://<your-render-service>/health` returns `{"status":"ok"}`.
+
+---
+
+## Extension 06 — Recurring Hotspots & Possible Root Causes
+
+- Separates **single-incident bursts** (duplicate reports of one event) from **recurring problems returning after earlier resolutions**.
+- Groups strictly by related infrastructure domain (**Water & Roads**, **Drainage & Health**, **Electricity & Lighting**, or individual category).
+- Labels every evidence record `SYNTHETIC_DEMO` vs `LIVE`, flags missing GPS / unavailable asset IDs, distinguishes administrative closure from verified physical repair, provides rule-based severity scores + alternative causes, and protects sensitive/identity-hiding cases.
+- Available in **Officer Portal → `Hotspots`** and **Admin Portal → `Overview`**.
 
 ---
 
