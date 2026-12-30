@@ -167,6 +167,9 @@ def _deliver_email_otp(
     )
 
     if provider == "mock":
+        if settings.app_env.strip().lower() == "development":
+            # Local convenience only: nothing is emailed in mock mode, so show the code to the developer.
+            logger.warning("MOCK EMAIL (development only) to %s: %s code is %s", to_email, purpose, otp_code)
         _MOCK_SENT_EMAILS.append(
             {
                 "to": to_email,
