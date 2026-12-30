@@ -276,3 +276,12 @@ def test_foreign_keys_check_constraints_and_nullable_fields(tmp_path: Path) -> N
             session.rollback()
     finally:
         engine.dispose()
+
+
+def test_hosted_postgres_urls_use_the_psycopg_driver() -> None:
+    from app.db.session import normalize_database_url
+
+    assert normalize_database_url("postgresql://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+    assert normalize_database_url("postgres://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+    assert normalize_database_url("postgresql+psycopg://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+    assert normalize_database_url("sqlite:///x.db") == "sqlite:///x.db"
