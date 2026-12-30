@@ -2,12 +2,12 @@
 
 from collections.abc import Sequence
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0025_ext4_field_verification"
-down_revision: str | Sequence[str] | None = "0024_merge_ext1_ext3_heads"
+revision: str = "0027_ext4_field_verification"
+down_revision: str | Sequence[str] | None = "0026_staff_totp_mfa"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -15,6 +15,17 @@ _JSON = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 
 def upgrade() -> None:
+    # Skip tables that already exist, so a development database that was upgraded by an earlier
+    # build of this branch can move forward instead of failing.
+    # (Offline SQL generation has no database to look at, so it creates both.)
+    existing = set() if context.is_offline_mode() else set(sa.inspect(op.get_bind()).get_table_names())
+    if "evidence_fingerprints" not in existing:
+        _create_evidence_fingerprints()
+    if "repair_verifications" not in existing:
+        _create_repair_verifications()
+
+
+def _create_evidence_fingerprints() -> None:
     op.create_table(
         "evidence_fingerprints",
         sa.Column("evidence_id", sa.String(length=36), nullable=False),
@@ -27,6 +38,8 @@ def upgrade() -> None:
     )
     op.create_index("ix_evidence_fingerprints_dhash", "evidence_fingerprints", ["dhash"])
 
+
+def _create_repair_verifications() -> None:
     op.create_table(
         "repair_verifications",
         sa.Column("verification_id", sa.String(length=36), nullable=False),
