@@ -151,8 +151,9 @@ describe('Phase 4.15.2 Citizen Experience', () => {
     expect(issueBox.value).toBe('No municipal water supply in Ward 4 for three days.')
     fireEvent.change(langSelect, { target: { value: 'en' } })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByText('A few details')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    expect(screen.getByText(/Are you currently at the location/)).toBeInTheDocument()
   })
 
   it('Tracking handles success timeline, 404 not-found, and error+retry states', async () => {

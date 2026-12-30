@@ -2,14 +2,25 @@
 
 from collections.abc import Generator
 from pathlib import Path
-from types import SimpleNamespace
 
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 import pytest
 
-from app.ai import AIInvalidStructuredOutputError, AITimeoutError
+from app.ai import (
+    AIConfig,
+    AIExecutionOutcome,
+    AIInvalidStructuredOutputError,
+    AIProviderName,
+    AIResponse,
+    AITimeoutError,
+    LLMGateway,
+    MockLLMProvider,
+    MockStep,
+    ModelMetadata,
+    TokenUsage,
+)
 from app.api.deps import get_db
 from app.config import settings
 from app.core.rate_limit import reset_rate_limiters
@@ -37,10 +48,23 @@ class _StubGateway:
         self._error = error
 
     def execute_structured(self, request):
-        del request
         if self._error is not None:
             raise self._error
-        return SimpleNamespace(data=self._output)
+        return AIResponse(
+            outcome=AIExecutionOutcome.SUCCESS,
+            output=self._output,
+            model=ModelMetadata(
+                provider=AIProviderName.MOCK,
+                requested_model="gemini-3.5-flash-lite",
+                resolved_model="gemini-3.5-flash-lite",
+                approved_by_allowlist=True,
+                temperature=0.0,
+                max_output_tokens=256,
+            ),
+            usage=TokenUsage(),
+            execution=request.execution,
+            latency_ms=1,
+        )
 
 
 @pytest.fixture()
@@ -205,8 +229,12 @@ def test_auto_triage_provider_timeout_and_exception_fallback(auto_triage_env):
         json={"complaint_text": "Mere ghar mein paani nahi aa raha."},
     )
     assert r_timeout.status_code == 200
-    assert r_timeout.json()["auto_filled"] is False
-    assert r_timeout.json()["needs_manual_input"] is True
+    # AI is down, but the built-in rules still understand the Hinglish water complaint.
+    assert r_timeout.json()["auto_filled"] is True
+    assert r_timeout.json()["source"] == "RULES"
+    assert r_timeout.json()["category_id"] == "C004"
+    assert r_timeout.json()["department_code"]
+    assert r_timeout.json()["needs_manual_input"] is False
     assert r_timeout.json()["fallback_reason"] == "ai_provider_unavailable"
 
     app.dependency_overrides[get_llm_gateway] = lambda: _StubGateway(
@@ -218,9 +246,20 @@ def test_auto_triage_provider_timeout_and_exception_fallback(auto_triage_env):
         json={"complaint_text": "Mere ghar mein paani nahi aa raha."},
     )
     assert r_exc.status_code == 200
-    assert r_exc.json()["auto_filled"] is False
-    assert r_exc.json()["needs_manual_input"] is True
+    assert r_exc.json()["auto_filled"] is True
+    assert r_exc.json()["source"] == "RULES"
     assert r_exc.json()["fallback_reason"] == "ai_provider_unavailable"
+
+    # Text the rules cannot place is the only case that asks the citizen to write it manually.
+    r_vague = client.post(
+        "/api/v1/intake/auto-triage",
+        headers=hdr,
+        json={"complaint_text": "Something is wrong with my situation and nobody helps."},
+    )
+    assert r_vague.status_code == 200
+    assert r_vague.json()["auto_filled"] is False
+    assert r_vague.json()["needs_manual_input"] is True
+    assert r_vague.json()["fallback_reason"] == "ai_provider_unavailable"
 
 
 def test_auto_triage_invalid_structured_output_fallback(auto_triage_env):
@@ -236,8 +275,8 @@ def test_auto_triage_invalid_structured_output_fallback(auto_triage_env):
         json={"complaint_text": "Mere ghar mein paani nahi aa raha."},
     )
     assert r1.status_code == 200
-    assert r1.json()["auto_filled"] is False
-    assert r1.json()["needs_manual_input"] is True
+    assert r1.json()["auto_filled"] is True
+    assert r1.json()["source"] == "RULES"
 
     app.dependency_overrides[get_llm_gateway] = lambda: _StubGateway(output={"wrong": "shape"})
     r2 = client.post(
@@ -246,7 +285,8 @@ def test_auto_triage_invalid_structured_output_fallback(auto_triage_env):
         json={"complaint_text": "Mere ghar mein paani nahi aa raha."},
     )
     assert r2.status_code == 200
-    assert r2.json()["auto_filled"] is False
+    assert r2.json()["auto_filled"] is True
+    assert r2.json()["source"] == "RULES"
     assert r2.json()["fallback_reason"] == "invalid_ai_output"
 
 
@@ -348,3 +388,65 @@ def test_auto_triage_edit_manual_submission_idempotency_and_ext1_validation(auto
     assert r_sub_2.status_code == 200
     assert r_sub_2.headers.get("X-Idempotent-Replay") == "true"
     assert r_sub_2.json()["grievance_id"] == gid
+
+
+
+def test_auto_triage_returns_ai_written_description(auto_triage_env):
+    client, sf = auto_triage_env
+    hdr = _login_citizen(client, sf, "cit-desc@test.local")
+    app.dependency_overrides[get_llm_gateway] = lambda: _StubGateway(
+        output=AutoTriageModelOutput(
+            title="No water supply at home",
+            category_id="C004",
+            priority="MEDIUM",
+            confidence=0.9,
+            summary="The citizen reports that there is no water supply at their home.",
+        )
+    )
+    r = client.post(
+        "/api/v1/intake/auto-triage",
+        headers=hdr,
+        json={"complaint_text": "Mere ghar mein paani nahi aa raha."},
+    )
+    assert r.status_code == 200
+    assert r.json()["auto_filled"] is True
+    assert r.json()["description"] == "The citizen reports that there is no water supply at their home."
+
+
+def test_auto_triage_uses_real_llm_gateway_ai_response_output_contract(auto_triage_env):
+    client, sf = auto_triage_env
+    hdr = _login_citizen(client, sf, "cit-real-gw@test.local")
+
+    real_gw = LLMGateway(
+        config=AIConfig(
+            provider=AIProviderName.MOCK,
+            default_model="gemini-3.5-flash-lite",
+            approved_models=("gemini-3.5-flash-lite",),
+            max_retries=0,
+        ),
+        provider=MockLLMProvider(
+            scripted_steps=[
+                MockStep(
+                    payload=AutoTriageModelOutput(
+                        category_id="C001",
+                        title="Pothole near main market",
+                        priority="HIGH",
+                        confidence=0.91,
+                    )
+                )
+            ]
+        ),
+    )
+    app.dependency_overrides[get_llm_gateway] = lambda: real_gw
+
+    r = client.post(
+        "/api/v1/intake/auto-triage",
+        headers=hdr,
+        json={"complaint_text": "There is a dangerous pothole near the main market road."},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["auto_filled"] is True
+    assert body["category_id"] == "C001"
+    assert body["title"] == "Pothole near main market"
+    assert body["needs_manual_input"] is False

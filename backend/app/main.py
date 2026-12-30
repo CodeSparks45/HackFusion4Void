@@ -41,6 +41,48 @@ from app.core.security import Argon2ConcurrencyExceededError
 logger = logging.getLogger("hackfusion.startup")
 
 
+def _ensure_database_is_current() -> None:
+    """Bring a local SQLite database up to the latest migration, or warn loudly for other databases.
+
+    A database that is behind the code makes list and detail pages fail with HTTP 500
+    ("no such column"), so a local developer database is upgraded automatically on start-up.
+    """
+    try:
+        from pathlib import Path
+
+        from alembic import command
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import create_engine
+
+        url = settings.effective_database_url
+        if not url:
+            return
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", url)
+        heads = set(ScriptDirectory.from_config(cfg).get_heads())
+        engine = create_engine(url)
+        try:
+            with engine.connect() as conn:
+                current = set(MigrationContext.configure(conn).get_current_heads())
+        finally:
+            engine.dispose()
+        if current == heads:
+            return
+        if url.startswith("sqlite"):
+            logger.warning("Database is behind (%s); upgrading to %s", sorted(current), sorted(heads))
+            command.upgrade(cfg, "head")
+        else:
+            logger.error(
+                "Database is behind the code (at %s, expected %s). Run: alembic upgrade head",
+                sorted(current),
+                sorted(heads),
+            )
+    except Exception:
+        logger.exception("Could not check database migrations at start-up")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Log active database diagnostic (without credentials) and dispose engines on shutdown."""
@@ -51,6 +93,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         diag["target"],
         diag["db_mode"],
     )
+    _ensure_database_is_current()
     try:
         yield
     finally:

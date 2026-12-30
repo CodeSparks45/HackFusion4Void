@@ -29,10 +29,44 @@ import type {
   AutoTriageResponse,
   CategoryOption,
   IntakeDraft,
+  IntakeImageAnalysisItem,
   IntakeImageAnalysisResponse,
   SubmittedGrievanceReceipt,
 } from '../../types/intake.ts'
 import type { CitizenGrievanceSummary } from '../../types/operations.ts'
+
+/** A photo is blocked from submission when the detector is this sure it is AI-generated. */
+const AI_IMAGE_BLOCK_THRESHOLD = 0.85
+
+function isBlockingAiImage(item: IntakeImageAnalysisItem): boolean {
+  return item.classification === 'LIKELY_AI_GENERATED' && (item.ai_confidence ?? 0) >= AI_IMAGE_BLOCK_THRESHOLD
+}
+
+/** Show a warning from this confidence up. Missing camera data alone tops out at 0.62, so it never warns. */
+const AI_IMAGE_WARN_THRESHOLD = 0.65
+
+function looksAiGenerated(item: IntakeImageAnalysisItem): boolean {
+  return (
+    item.classification === 'LIKELY_AI_GENERATED' ||
+    item.authenticity_status === 'SUSPECTED_AI_GENERATED' ||
+    (item.ai_confidence ?? 0) >= AI_IMAGE_WARN_THRESHOLD
+  )
+}
+
+function manualTriageMessage(reason: string | null | undefined): string {
+  switch (reason) {
+    case 'complaint_too_short':
+      return 'Add a few more words about the problem so we can fill the form for you.'
+    case 'no_categories_configured':
+      return 'No categories are set up yet. Please choose one manually.'
+    case 'request_failed':
+      return 'We could not reach the auto-fill service. Please check your connection or choose a category and title yourself.'
+    case 'ai_provider_unavailable':
+      return 'Auto-fill is busy right now and your words did not match a known issue. Please choose a category and title yourself.'
+    default:
+      return 'We could not tell which issue this is from your words. Please choose a category and write a short title.'
+  }
+}
 
 const ALLOWED_EVIDENCE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024
@@ -115,13 +149,6 @@ const QUESTIONS: Record<string, { label: string; options: string[] }> = {
     options: ['Morning (8–12)', 'Afternoon (12–4)', 'Evening (4–8)', 'Anytime'],
   },
 }
-
-const ISSUE_CONTEXT_CHIPS = [
-  'Urgent attention needed',
-  'Affecting multiple families',
-  'Repeat issue',
-  'Near school / hospital',
-]
 
 const EMPTY = {
   text: '',
@@ -284,6 +311,9 @@ export function CitizenAssistant({
   const [suggested, setSuggested] = useState('')
   const [triageBusy, setTriageBusy] = useState(false)
   const [autoTriage, setAutoTriage] = useState<AutoTriageResponse | null>(null)
+  const [editing, setEditing] = useState<'title' | 'description' | null>(null)
+  const [descriptionEdit, setDescriptionEdit] = useState<string | null>(null)
+  const [editAddress, setEditAddress] = useState(false)
   const [manualOverride, setManualOverride] = useState(false)
   const triageRunRef = useRef(0)
   const lastTriagedTextRef = useRef('')
@@ -331,7 +361,7 @@ export function CitizenAssistant({
   const placeRef = useRef<(lat: number, lon: number) => Promise<void>>(async () => {})
   const flying = useRef(false)
   const topRef = useRef<HTMLDivElement>(null)
-  const detailsRef = useRef<HTMLElement>(null)
+  const detailsRef = useRef<HTMLDetailsElement>(null)
   const fieldRefs = useRef<Record<string, HTMLElement | null>>({})
   const retryingRef = useRef(false)
   const submitInFlightRef = useRef(false)
@@ -804,9 +834,9 @@ export function CitizenAssistant({
 
   const runAutoTriageFill = async (force = false) => {
     const trimmed = form.text.trim()
-    if (trimmed.length < 15) {
+    if (trimmed.length < 5) {
       if (force) {
-        focusFirstError({ text: 'Please describe the problem in at least 15 characters.' })
+        focusFirstError({ text: 'Please describe the problem in a few words.' })
       }
       return
     }
@@ -819,6 +849,8 @@ export function CitizenAssistant({
       const res = await autoTriageComplaint(token, trimmed, lang)
       if (runId !== triageRunRef.current) return
       setAutoTriage(res)
+      setDescriptionEdit(null)
+      setEditing(null)
       if (res.auto_filled && res.category_id && res.title) {
         setManualOverride(false)
         setSuggested(res.category_id)
@@ -828,13 +860,14 @@ export function CitizenAssistant({
           category: res.category_id ?? f.category,
         }))
         setMsg(
-          `AI prepared your complaint (${Math.round(res.confidence * 100)}% confidence). Review and continue, or click Edit.`,
+          res.source === 'RULES'
+            ? 'We filled this in from the words you used. Please check it and click Edit if it is wrong.'
+            : `AI prepared your complaint (${Math.round(res.confidence * 100)}% confidence). Review and continue, or click Edit.`,
         )
       } else {
+        // Not sure yet: ask a few tap-to-answer questions instead of showing the full manual form.
         setManualOverride(true)
-        setMsg(
-          'AI could not confidently classify this complaint. Please choose a category and short title manually.',
-        )
+        setMsg(manualTriageMessage(res.fallback_reason))
       }
     } catch {
       if (runId !== triageRunRef.current) return
@@ -852,7 +885,7 @@ export function CitizenAssistant({
         fallback_reason: 'request_failed',
       })
       setManualOverride(true)
-      setMsg('Auto-fill is temporarily unavailable. Please choose a category and short title manually.')
+      setMsg(manualTriageMessage('request_failed'))
     } finally {
       if (runId === triageRunRef.current) {
         setTriageBusy(false)
@@ -860,21 +893,13 @@ export function CitizenAssistant({
     }
   }
 
+  // Typing again clears the old result so the citizen submits the new words.
   useEffect(() => {
     const trimmed = form.text.trim()
-    if (step !== 1 || manualOverride || trimmed.length < 15) return
-    if (lastTriagedTextRef.current === trimmed) return
-    const runRef = triageRunRef
-    const timer = window.setTimeout(() => {
-      void runAutoTriageFill(false)
-    }, 800)
-    return () => {
-      window.clearTimeout(timer)
-      runRef.current++
-      setTriageBusy(false)
+    if (autoTriage && lastTriagedTextRef.current !== trimmed) {
+      lastTriagedTextRef.current = ''
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.text, step, manualOverride])
+  }, [form.text, autoTriage])
 
   function handleStep1Continue() {
     const errs: Record<string, string> = {}
@@ -907,15 +932,6 @@ export function CitizenAssistant({
     goToStep(3)
   }
 
-  function toggleQuickTag(tag: string) {
-    setForm((f) => ({
-      ...f,
-      quickTags: f.quickTags.includes(tag)
-        ? f.quickTags.filter((x) => x !== tag)
-        : [...f.quickTags, tag],
-    }))
-  }
-
   const cat = cats.find((c) => c.category_id === form.category)
   const addressParts = [
     form.addr.place,
@@ -932,6 +948,12 @@ export function CitizenAssistant({
 
   const full = [
     form.text.trim(),
+    autoTriage?.auto_filled &&
+      (descriptionEdit ?? autoTriage.description) &&
+      `AI summary: ${descriptionEdit ?? autoTriage.description}`,
+    autoTriage?.auto_filled &&
+      (autoTriage.also_involves ?? []).length > 0 &&
+      `Also involves: ${(autoTriage.also_involves ?? []).map((x) => x.department_name ?? x.category).join(', ')}`,
     form.customCategory.trim() && `Custom category: ${form.customCategory.trim()}`,
     form.quickTags.length > 0 && `Tags: ${form.quickTags.join(', ')}`,
     form.customFlag.trim() && `Citizen note: ${form.customFlag.trim()}`,
@@ -986,6 +1008,18 @@ export function CitizenAssistant({
   if (uploadStatus === 'uploading') {
     blockingIssues.push('Wait for the current photo upload to finish.')
   }
+  if (analyzingImages) {
+    blockingIssues.push('Wait while we check your photos.')
+  }
+  const currentPhotoKeys = new Set(evidenceFiles.map((f) => `${f.name}|${f.size}`))
+  const blockedAiPhotos = (imageAnalysis?.items ?? []).filter(
+    (it) => currentPhotoKeys.has(`${it.filename}|${it.size_bytes}`) && isBlockingAiImage(it),
+  )
+  if (blockedAiPhotos.length > 0) {
+    blockingIssues.push(
+      `${blockedAiPhotos.map((it) => it.filename).join(', ')} looks AI-generated. Remove it or replace it with a real photo taken at the site (Step 3).`,
+    )
+  }
   if (!agreed) {
     blockingIssues.push('Tick the confirmation checkbox above before submitting.')
   }
@@ -996,13 +1030,12 @@ export function CitizenAssistant({
       'AI category suggestion had low confidence; please double-check your selected category. You can still submit.',
     )
   }
-  if (imageAnalysis?.items.some((it) => it.classification === 'LIKELY_AI_GENERATED' || it.provenance_risk === 'HIGH')) {
+  if (
+    blockedAiPhotos.length === 0 &&
+    (imageAnalysis?.items ?? []).some((it) => currentPhotoKeys.has(`${it.filename}|${it.size_bytes}`) && looksAiGenerated(it))
+  ) {
     nonBlockingWarnings.push(
-      'One or more attached photos were flagged as potentially AI-generated or high provenance risk. Submission is still allowed; an officer will review the evidence.',
-    )
-  } else if (imageAnalysis?.items.some((it) => it.classification === 'UNCERTAIN' || it.provenance_risk === 'MEDIUM')) {
-    nonBlockingWarnings.push(
-      'Image authenticity could not be verified conclusively (e.g. missing camera metadata). Submission is still allowed; an officer will review the evidence.',
+      'A photo looks AI-generated. Please avoid attaching AI-generated images and upload a real photo. You can still submit.',
     )
   }
 
@@ -1155,24 +1188,13 @@ export function CitizenAssistant({
     }
   }
 
+  const addressComplete = Boolean(
+    form.addr.street.trim() && form.locality.trim() && form.taluka.trim(),
+  )
+
   return (
     <div className={`ai ai-wizard ${step > 1 ? 'is-review' : ''}`} ref={topRef}>
-      {/* Falling snow effect preserved */}
-      <div className="ai-snow" aria-hidden="true">
-        {Array.from({ length: 45 }, (_, i) => (
-          <span
-            key={i}
-            style={{
-              left: `${(i * 37) % 100}%`,
-              width: 4 + (i % 4),
-              height: 4 + (i % 4),
-              animationDuration: `${9 + (i % 7) * 2}s`,
-              animationDelay: `-${i % 13}s`,
-            }}
-          />
-        ))}
-      </div>
-
+      <div className="ai-main">
       {/* Stepper Header */}
       <div className="ai-stepper" role="navigation" aria-label="Report progress">
         {[
@@ -1271,24 +1293,39 @@ export function CitizenAssistant({
       {step === 1 && (
         <div className="ai-step-card">
           <div className="ai-bar">
-            {/* Snow-cap SVG preserved */}
-            <svg className="ai-cap" viewBox="0 0 400 30" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0 30V20Q8 6 30 10Q55 0 85 9Q120 3 150 12Q185 6 215 11Q250 1 285 10Q315 4 345 9Q380 2 392 14L400 30Q388 17 375 16Q368 28 360 16Q300 13 250 16Q243 25 236 16Q160 13 98 16Q90 30 82 16Q40 13 18 18Q10 18 0 30Z" />
-            </svg>
-            <textarea
-              ref={(el) => {
-                fieldRefs.current.text = el
-              }}
-              className={errors.text ? 'is-error' : ''}
-              aria-label={t.ph}
-              rows={4}
-              placeholder={t.ph}
-              value={form.text}
-              onChange={(e) => {
-                clearError('text')
-                set({ text: e.target.value })
-              }}
-            />
+            <div className="ai-bar-row">
+              <textarea
+                ref={(el) => {
+                  fieldRefs.current.text = el
+                }}
+                className={errors.text ? 'is-error' : ''}
+                aria-label={t.ph}
+                rows={3}
+                placeholder={t.ph}
+                value={form.text}
+                onChange={(e) => {
+                  clearError('text')
+                  set({ text: e.target.value })
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !triageBusy) {
+                    e.preventDefault()
+                    void runAutoTriageFill(true)
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="ai-send"
+                aria-label="Submit for analysis"
+                disabled={busy || recording || form.text.trim().length < 5}
+                onClick={() => void runAutoTriageFill(true)}
+              >
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
             {errors.text && (
               <span className="ai-field-error" role="alert">
                 {errors.text}
@@ -1297,14 +1334,14 @@ export function CitizenAssistant({
             <div className="ai-bar-actions">
               {triageBusy && (
                 <span className="ai-meta" role="status" aria-live="polite">
-                  Analyzing complaint…
+                  Reading your complaint…
                 </span>
               )}
               {!triageBusy && autoTriage && !autoTriage.auto_filled && (
                 <button
                   type="button"
                   className="db-tab"
-                  disabled={busy || form.text.trim().length < 15}
+                  disabled={busy || form.text.trim().length < 5}
                   onClick={() => void runAutoTriageFill(true)}
                 >
                   Retry AI auto-fill
@@ -1376,33 +1413,91 @@ export function CitizenAssistant({
 
           {/* AI Summary Card when confident auto-triage succeeded; manual fields on fallback or Edit */}
           {autoTriage?.auto_filled && !manualOverride ? (
-            <section className="ai-subcard" role="region" aria-label="AI Triage Summary">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-                <h2 style={{ margin: 0 }}>AI Summary Card</h2>
-                <button
-                  type="button"
-                  className="db-tab"
-                  onClick={() => setManualOverride(true)}
-                >
-                  Edit
-                </button>
-              </div>
-              <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.75rem', fontSize: '0.92rem' }}>
-                <div><strong>Title:</strong> {form.title || autoTriage.title}</div>
-                <div>
-                  <strong>Category:</strong> {autoTriage.category}
-                  {autoTriage.subcategory ? ` — ${autoTriage.subcategory}` : ''}
+            <section className="ai-subcard ai-understood" role="region" aria-label="AI Triage Summary">
+              <h2>{autoTriage.source === 'RULES' ? 'Here is what we understood' : 'We filled this in for you'}</h2>
+              <dl className="ai-understood-grid">
+                <div className="ai-span-full">
+                  <dt>Title</dt>
+                  <dd className="ai-field-row">
+                    {editing === 'title' ? (
+                      <input
+                        autoFocus
+                        aria-label="Title"
+                        value={form.title}
+                        onChange={(e) => set({ title: e.target.value })}
+                        onBlur={() => setEditing(null)}
+                      />
+                    ) : (
+                      <span className="ai-understood-title">{form.title || autoTriage.title}</span>
+                    )}
+                    <button type="button" className="ai-pencil" aria-label="Edit title" onClick={() => setEditing('title')}>
+                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                    </button>
+                  </dd>
+                </div>
+                <div className="ai-span-full">
+                  <dt>Description</dt>
+                  <dd className="ai-field-row">
+                    {editing === 'description' ? (
+                      <textarea
+                        autoFocus
+                        rows={3}
+                        aria-label="Description"
+                        value={descriptionEdit ?? autoTriage.description ?? form.text.trim()}
+                        onChange={(e) => setDescriptionEdit(e.target.value)}
+                        onBlur={() => setEditing(null)}
+                      />
+                    ) : (
+                      <span>{descriptionEdit ?? autoTriage.description ?? form.text.trim()}</span>
+                    )}
+                    <button type="button" className="ai-pencil" aria-label="Edit description" onClick={() => setEditing('description')}>
+                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                    </button>
+                  </dd>
                 </div>
                 <div>
-                  <strong>Department:</strong> {autoTriage.department_name} ({autoTriage.department_code})
+                  <dt>Department</dt>
+                  <dd className="ai-field-row">
+                    <span>{autoTriage.department_name}</span>
+                    <button type="button" className="ai-pencil" aria-label="Edit department" onClick={() => setManualOverride(true)}>
+                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                    </button>
+                  </dd>
                 </div>
                 <div>
-                  <strong>Priority:</strong> {autoTriage.priority} ·{' '}
-                  <strong>Confidence:</strong> {Math.round(autoTriage.confidence * 100)}%
+                  <dt>Category</dt>
+                  <dd>
+                    {autoTriage.category}
+                    {autoTriage.subcategory ? `, ${autoTriage.subcategory}` : ''}
+                  </dd>
                 </div>
-              </div>
+                <div>
+                  <dt>Priority</dt>
+                  <dd>
+                    <span className={`ai-priority is-${(autoTriage.priority ?? 'medium').toLowerCase()}`}>
+                      {autoTriage.priority}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Confidence</dt>
+                  <dd>{Math.round(autoTriage.confidence * 100)}%</dd>
+                </div>
+              </dl>
+              {(autoTriage.also_involves ?? []).length > 0 && (
+                <p className="ai-also" role="note">
+                  This also involves{' '}
+                  <strong>
+                    {(autoTriage.also_involves ?? []).map((x) => x.department_name ?? x.category).join(' and ')}
+                  </strong>
+                  . Officers will see it and can bring that team in.
+                </p>
+              )}
+              {autoTriage.source === 'RULES' && (
+                <p className="ai-meta">An officer will confirm the department.</p>
+              )}
             </section>
-          ) : (
+          ) : (autoTriage || manualOverride) ? (
           <section className="ai-subcard">
             <div className="ai-stack">
               <label>
@@ -1466,72 +1561,8 @@ export function CitizenAssistant({
               </label>
             </div>
           </section>
-          )}
+          ) : null}
 
-          <section className="ai-subcard">
-            <h2>Quick issue flags</h2>
-            <p className="ai-meta">Select any that apply so the right team prioritizes this faster.</p>
-            <div className="ai-chip-row">
-              {ISSUE_CONTEXT_CHIPS.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className="db-tab"
-                  aria-pressed={form.quickTags.includes(tag)}
-                  onClick={() => toggleQuickTag(tag)}
-                >
-                  {tag}
-                </button>
-              ))}
-              {form.quickTags
-                .filter((tag) => !ISSUE_CONTEXT_CHIPS.includes(tag))
-                .map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    className="db-tab"
-                    aria-pressed={true}
-                    onClick={() => toggleQuickTag(tag)}
-                  >
-                    {tag} ×
-                  </button>
-                ))}
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.35rem' }}>
-              <input
-                value={form.customFlag}
-                placeholder="Add custom flag"
-                onChange={(e) => set({ customFlag: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    const tag = form.customFlag.trim()
-                    if (!tag) return
-                    setForm((f) => ({
-                      ...f,
-                      quickTags: f.quickTags.includes(tag) ? f.quickTags : [...f.quickTags, tag],
-                      customFlag: '',
-                    }))
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="db-tab"
-                onClick={() => {
-                  const tag = form.customFlag.trim()
-                  if (!tag) return
-                  setForm((f) => ({
-                    ...f,
-                    quickTags: f.quickTags.includes(tag) ? f.quickTags : [...f.quickTags, tag],
-                    customFlag: '',
-                  }))
-                }}
-              >
-                + Add
-              </button>
-            </div>
-          </section>
 
           <section className="ai-subcard">
             <div className="ai-card-head">
@@ -1671,30 +1702,29 @@ export function CitizenAssistant({
             {analyzingImages && <p className="ai-meta">Analyzing uploaded photos…</p>}
 
             {imageAnalysis && (
-              <div className="ai-image-analysis">
-                {imageAnalysis.items.map((item) => (
-                  <div key={`${item.filename}-${item.size_bytes}`} className="ai-image-card">
-                    <div className="ai-image-card-head">
-                      <strong>{item.filename}</strong>
-                      <span
-                        className={`ai-risk-badge ai-risk-${item.provenance_risk.toLowerCase()}`}
-                      >
-                        {item.authenticity_status.replace(/_/g, ' ')} · {item.provenance_risk} RISK
-                      </span>
-                    </div>
-                    <p className="ai-meta">{item.visual_summary}</p>
-                    {item.detected_issue_tags.length > 0 && (
-                      <p className="ai-meta">
-                        Detected tags: {item.detected_issue_tags.join(', ')}
-                      </p>
-                    )}
-                    {item.provenance_signals.length > 0 && (
-                      <p className="ai-meta">Signals: {item.provenance_signals.join(' · ')}</p>
-                    )}
-                  </div>
-                ))}
-                <p className="ai-dept-hint">{imageAnalysis.advisory_note}</p>
-              </div>
+              <ul className="ai-verdicts" aria-label="Photo check results">
+                {imageAnalysis.items
+                  .filter((item) => currentPhotoKeys.has(`${item.filename}|${item.size_bytes}`))
+                  .map((item) => {
+                    const aiLook = looksAiGenerated(item)
+                    const blocked = isBlockingAiImage(item)
+                    return (
+                      <li key={`${item.filename}-${item.size_bytes}`} className={`ai-verdict ${aiLook ? 'is-ai' : 'is-real'}`}>
+                        <span className="ai-verdict-name">{item.filename}</span>
+                        <span className="ai-verdict-badge">
+                          {aiLook ? 'Looks AI-generated' : 'Looks like a real photo'}
+                        </span>
+                        {aiLook && (
+                          <p className="ai-verdict-note" role={blocked ? 'alert' : undefined}>
+                            {blocked
+                              ? 'This photo looks AI-generated. Remove it and upload a real photo taken at the site. You cannot submit until it is removed or replaced.'
+                              : 'AI-generated images should not be attached. Please upload a real photo of the problem.'}
+                          </p>
+                        )}
+                      </li>
+                    )
+                  })}
+              </ul>
             )}
           </section>
 
@@ -1706,10 +1736,13 @@ export function CitizenAssistant({
             <button
               type="button"
               className="ai-go"
-              disabled={busy || recording}
-              onClick={handleStep1Continue}
+              disabled={busy || recording || triageBusy}
+              onClick={() => {
+                if (!autoTriage && !manualOverride) void runAutoTriageFill(true)
+                else handleStep1Continue()
+              }}
             >
-              {busy ? 'Working…' : t.next}
+              {busy ? 'Working…' : !autoTriage && !manualOverride ? 'Analyse my complaint' : t.next}
             </button>
           </div>
         </div>
@@ -1848,11 +1881,23 @@ export function CitizenAssistant({
           </section>
 
           <section className="ai-subcard">
-            <h2>Enter Address Manually</h2>
-            <p className="ai-meta">
+            <div className="ai-card-head">
+              <h2>{sitePresence === 'at_site' ? 'Address' : 'Enter Address Manually'}</h2>
+              {addressComplete && (
+                <button type="button" className="ai-pencil" aria-label="Edit address" onClick={() => setEditAddress((v) => !v)}>
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                </button>
+              )}
+            </div>
+            {addressComplete && !editAddress && (
+              <p className="ai-address-summary">
+                {[form.addr.street, form.landmark, form.locality, form.taluka].filter(Boolean).join(', ')}
+              </p>
+            )}
+            <p className="ai-meta" hidden={addressComplete && !editAddress}>
               Fields marked * help route your complaint to the exact ward team.
             </p>
-            <div className="ai-form-grid">
+            <div className="ai-form-grid" hidden={addressComplete && !editAddress}>
               {ADDRESS_FIELDS.map(({ key: fieldKey, label, placeholder, required }) => (
                 <label key={fieldKey}>
                   {label} {required ? '*' : ''}
@@ -1923,42 +1968,6 @@ export function CitizenAssistant({
             </div>
           </section>
 
-          <section className="ai-subcard" ref={detailsRef}>
-            <h2>{t.more}</h2>
-            <p className="ai-meta">
-              These common details help municipal officers assess priority and dispatch the right crew.
-            </p>
-            <div className="ai-questions-grid">
-              {Object.entries(QUESTIONS).map(([k, { label, options }]) => (
-                <fieldset key={k} className="ai-fieldset">
-                  <legend>{label}</legend>
-                  <div className="ai-chip-row">
-                    {options.map((o) => (
-                      <button
-                        key={o}
-                        type="button"
-                        className="db-tab"
-                        aria-pressed={form.answers[k] === o}
-                        onClick={() => set({ answers: { ...form.answers, [k]: o } })}
-                      >
-                        {o}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
-              ))}
-            </div>
-
-            <label style={{ marginTop: '1rem' }}>
-              Additional context for the officer (optional)
-              <textarea
-                rows={2}
-                placeholder="e.g. Pole number, water timing, alternate contact landmark"
-                value={form.notes}
-                onChange={(e) => set({ notes: e.target.value })}
-              />
-            </label>
-          </section>
 
           {/* Continue Button #2 */}
           <div className="ai-step-footer">
@@ -1966,7 +1975,7 @@ export function CitizenAssistant({
               ← Back
             </button>
             <button type="button" className="ai-go" onClick={handleStep2Continue}>
-              {t.next}
+              Review and submit
             </button>
           </div>
         </div>
@@ -2168,6 +2177,30 @@ export function CitizenAssistant({
           </div>
         </div>
       )}
+      </div>
+
+      <aside className="ai-live" aria-label="Your report so far">
+        <h2>Your report</h2>
+        <ul className="ai-live-check">
+          <li data-done={form.text.trim().length >= 15}>
+            <span className="ai-live-mark" aria-hidden="true" />
+            Problem described
+          </li>
+          <li data-done={Boolean(cat || hasAiMappedCategory || custom) && form.title.trim().length >= 5}>
+            <span className="ai-live-mark" aria-hidden="true" />
+            Department chosen
+          </li>
+          <li data-done={Boolean(form.addr.street.trim() && form.locality.trim() && form.taluka.trim())}>
+            <span className="ai-live-mark" aria-hidden="true" />
+            Location added
+          </li>
+          <li data-done={evidenceFiles.length > 0 && blockedAiPhotos.length === 0}>
+            <span className="ai-live-mark" aria-hidden="true" />
+            Photo of the problem
+          </li>
+        </ul>
+        <p className="ai-meta">A photo is optional, but it helps officers act faster.</p>
+      </aside>
     </div>
   )
 }

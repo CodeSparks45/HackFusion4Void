@@ -12,6 +12,8 @@ import type { CitizenDictionary } from '../../i18n/citizenStrings.ts'
 import { resolveExt1String, type Ext1PolicyKey } from '../../i18n/ext1PolicyStrings.ts'
 import type { CitizenGrievanceDetail, CitizenHistoryEntry } from '../../types/intake.ts'
 import type { CitizenCommunicationPublic, CitizenGrievanceSummary } from '../../types/operations.ts'
+import { CitizenHowItWorks } from './CitizenHowItWorks.tsx'
+import { getTimelineStepIndex } from './citizenStatus.ts'
 import { CitizenTaskProgress } from './CitizenTaskProgress.tsx'
 import './tracking.css'
 
@@ -724,6 +726,7 @@ export function CitizenGrievanceTracking({ token, userName, initialGrievanceId, 
           <h2>{s('none')}</h2>
           <p className="trk-muted">{s('noneHint')}</p>
           {onReport && <button type="button" className="trk-btn trk-primary" onClick={onReport}>{s('report')}</button>}
+          <CitizenHowItWorks lang={lang} />
         </div>
       )}
       {list && list.length > 0 && (
@@ -767,6 +770,11 @@ export function CitizenGrievanceTracking({ token, userName, initialGrievanceId, 
                       {(late ?? 0) > 0 && <span className="trk-tag trk-red">{late} {s('late')}</span>}
                     </span>
                     <strong>{g.title}</strong>
+                    <span className="trk-rail" aria-hidden="true">
+                      {[0, 1, 2, 3].map((i) => (
+                        <i key={i} data-on={i <= getTimelineStepIndex(g.status)} />
+                      ))}
+                    </span>
                     <code>{g.grievance_id}</code>
                     <span>{[g.policy_category, d?.policy_department_name].filter(Boolean).join(', ')}</span>
                     {d && <span>{[d.broad_location_locality, d.broad_location_taluka].filter(Boolean).join(', ')}</span>}
