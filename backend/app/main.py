@@ -1,6 +1,7 @@
 """FastAPI application entry point with correlation middleware and Phase 3 API routers."""
 
 from collections.abc import AsyncIterator
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -30,8 +31,10 @@ from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.location import router as location_router
 from app.api.v1.officer_grievances import router as officer_grievances_router
 from app.api.v1.recommendations import router as recommendations_router
+from app.api.v1.escalation_timeline import router as escalation_timeline_router
 from app.api.v1.sla_actions import router as sla_actions_router
 from app.api.v1.task_dependencies import router as task_dependencies_router
+from app.api.v1.field_verification import router as field_verification_router
 from app.api.v1.workflows import router as workflows_router
 from app.config import settings
 from app.core.correlation import CorrelationIdMiddleware
@@ -39,6 +42,83 @@ from app.core.security import Argon2ConcurrencyExceededError
 
 
 logger = logging.getLogger("hackfusion.startup")
+
+
+def _ensure_database_is_current() -> None:
+    """Bring a local SQLite database up to the latest migration, or warn loudly for other databases.
+
+    A database that is behind the code makes list and detail pages fail with HTTP 500
+    ("no such column"), so a local developer database is upgraded automatically on start-up.
+    """
+    try:
+        from pathlib import Path
+
+        from alembic import command
+        from alembic.config import Config
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import create_engine
+
+        url = settings.effective_database_url
+        if not url:
+            return
+        cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        cfg.set_main_option("sqlalchemy.url", url)
+        script = ScriptDirectory.from_config(cfg)
+        heads = set(script.get_heads())
+        engine = create_engine(url)
+        try:
+            with engine.connect() as conn:
+                current = set(MigrationContext.configure(conn).get_current_heads())
+        finally:
+            engine.dispose()
+        unknown = [rev for rev in current if script.get_revision_or_none(rev) is None] if hasattr(script, "get_revision_or_none") else []
+        if not unknown:
+            for rev in current:
+                try:
+                    script.get_revision(rev)
+                except Exception:
+                    unknown.append(rev)
+        if unknown:
+            logger.error(
+                "This database is marked at %s, which this branch does not have (it came from another "
+                "branch). Fix once: cd backend && alembic stamp --purge <last shared revision, for "
+                "example 0021_silent_citizen_followups> && alembic upgrade head",
+                unknown,
+            )
+            return
+        if current == heads:
+            return
+        if url.startswith("sqlite"):
+            logger.warning("Database is behind (%s); upgrading to %s", sorted(current), sorted(heads))
+            command.upgrade(cfg, "head")
+        else:
+            logger.error(
+                "Database is behind the code (at %s, expected %s). Run: alembic upgrade head",
+                sorted(current),
+                sorted(heads),
+            )
+    except Exception:
+        logger.exception("Could not check database migrations at start-up")
+
+
+async def _escalation_sweep_loop(interval_seconds: int) -> None:
+    """Extension 7: check for missed deadlines on a timer (off unless an interval is set)."""
+    from app.api.deps import _get_session_factory
+    from app.services.escalation_sweep_service import sweep_missed_deadlines
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            def _once() -> None:
+                with _get_session_factory()() as session:
+                    sweep_missed_deadlines(session)
+
+            await asyncio.to_thread(_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled escalation sweep failed")
 
 
 @asynccontextmanager
@@ -51,9 +131,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         diag["target"],
         diag["db_mode"],
     )
+    _ensure_database_is_current()
+    sweep_task = None
+    if settings.escalation_sweep_interval_seconds > 0:
+        sweep_task = asyncio.create_task(_escalation_sweep_loop(settings.escalation_sweep_interval_seconds))
     try:
         yield
     finally:
+        if sweep_task is not None:
+            sweep_task.cancel()
         dispose_cached_engines()
 
 
@@ -110,6 +196,8 @@ app.include_router(admin_policies_router)
 app.include_router(admin_audit_logs_router)
 app.include_router(autonomous_routing_router)
 app.include_router(task_dependencies_router)
+app.include_router(field_verification_router)
+app.include_router(escalation_timeline_router)
 
 
 @app.get("/health", tags=["health"])

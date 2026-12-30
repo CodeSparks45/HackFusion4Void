@@ -95,6 +95,12 @@ def _register_citizen(client: TestClient, *, email: str, full_name: str) -> tupl
         },
     )
     assert reg.status_code == 201
+    from app.services.email_otp_service import get_last_mock_otp_for_test
+
+    otp = get_last_mock_otp_for_test(email)
+    if otp is not None:
+        vr = client.post("/api/v1/auth/verify-email", json={"email": email, "otp": otp})
+        assert vr.status_code == 200, vr.text
     token = _login(client, email, "CitizenPassword!123")
     return reg.json()["user_id"], token
 

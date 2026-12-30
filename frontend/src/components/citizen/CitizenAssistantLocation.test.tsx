@@ -83,7 +83,7 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
     vi.unstubAllGlobals()
   })
 
-  function goToStep2() {
+  async function goToStep2() {
     render(
       <CitizenAssistant
         token="tok"
@@ -98,7 +98,8 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
     fireEvent.change(screen.getByLabelText('Describe the problem, or tap the mic and speak'), {
       target: { value: 'Main road has heavy water pipe leakage near bus stand.' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for analysis' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(screen.getByText('Are you currently at the location where this incident happened?')).toBeInTheDocument()
   }
 
@@ -141,7 +142,7 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
         cached: false,
       })
 
-    goToStep2()
+    await goToStep2()
     expect(getCurrentPosition).not.toHaveBeenCalled()
 
     await act(async () => {
@@ -193,7 +194,7 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
       new Error('Reverse geocode proxy down'),
     )
 
-    goToStep2()
+    await goToStep2()
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: "Yes, I'm at the location" }))
       await Promise.resolve()
@@ -218,7 +219,7 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
       },
     })
 
-    goToStep2()
+    await goToStep2()
     fireEvent.click(screen.getByRole('button', { name: "Yes, I'm at the location" }))
 
     expect(screen.getByRole('alert')).toHaveTextContent(expectedMsg)
@@ -226,9 +227,9 @@ describe('CitizenAssistant Phase 2 Smart Site Location Flow', () => {
     expect(screen.queryByRole('region', { name: 'GPS coordinates captured' })).not.toBeInTheDocument()
   })
 
-  it('falls back cleanly when browser geolocation is unsupported or citizen chooses No', () => {
+  it('falls back cleanly when browser geolocation is unsupported or citizen chooses No', async () => {
     vi.stubGlobal('navigator', { ...navigator, geolocation: undefined })
-    goToStep2()
+    await goToStep2()
 
     fireEvent.click(screen.getByRole('button', { name: "No, I'm somewhere else" }))
     expect(screen.queryByRole('region', { name: 'GPS coordinates captured' })).not.toBeInTheDocument()

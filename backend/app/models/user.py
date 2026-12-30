@@ -96,6 +96,34 @@ class User(Base):
         default=True,
         index=True,
     )
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=sa.false(),
+        default=True,
+    )
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        UTCDateTime(),
+        nullable=True,
+    )
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=sa.false(),
+        default=False,
+    )
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+    )
+    mfa_last_used_step: Mapped[int | None] = mapped_column(
+        sa.BigInteger,
+        nullable=True,
+    )
+    mfa_enrolled_at: Mapped[datetime | None] = mapped_column(
+        UTCDateTime(),
+        nullable=True,
+    )
     token_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,

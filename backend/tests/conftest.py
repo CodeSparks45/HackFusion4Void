@@ -15,3 +15,5 @@ def pytest_configure() -> None:
     os.environ["AI_APPROVED_MODELS"] = '["gemini-2.5-flash"]'
     os.environ["APPROVED_AUDIT_MODEL_NAMES"] = '["gemini-2.5-flash"]'
     os.environ["SPEECH_MODEL_NAME"] = "gemini-2.5-flash"
+    os.environ["MFA_ENFORCE_FOR_STAFF"] = "false"
+    os.environ["EMAIL_PROVIDER"] = "mock"
