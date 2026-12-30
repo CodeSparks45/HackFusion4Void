@@ -206,6 +206,7 @@ def register_citizen(db: Session, payload: CitizenRegisterRequest) -> User:
         department_id=None,
         can_handle_sensitive=False,
         is_active=True,
+        email_verified=False,
         token_version=1,
     )
     return _commit_new_user(

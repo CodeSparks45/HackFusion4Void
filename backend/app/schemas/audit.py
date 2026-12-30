@@ -42,7 +42,13 @@ APPROVED_AUDIT_ROUTE_NAMES: frozenset[str] = frozenset(
     {
         "health_check",
         "register_citizen_endpoint",
+        "verify_email_endpoint",
+        "resend_verification_otp_endpoint",
         "login_endpoint",
+        "mfa_enroll_start_endpoint",
+        "mfa_enroll_confirm_endpoint",
+        "mfa_verify_endpoint",
+        "reset_user_mfa_as_admin",
         "refresh_token_endpoint",
         "logout_endpoint",
         "read_current_user_endpoint",
