@@ -440,6 +440,72 @@ def retrieve_knowledge_chunks(
     return [], last_mode, True, False
 
 
+# Calibrate against real provider output before relying on it: related complaints should clear
+# this bar and unrelated ones should not. Callers may override per request.
+HISTORY_MIN_SEMANTIC_SIMILARITY = 0.60
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+def _semantic_history_ranking(
+    db: Session,
+    stmt,
+    *,
+    query_text: str,
+    dialect: str,
+    embedding_service: EmbeddingService | None,
+    candidate_k: int,
+    min_similarity: float,
+) -> list[tuple[MockGrievanceHistory, float]]:
+    """Rank embedded past cases by meaning. Returns [] (never raises) when unavailable.
+
+    No network call is made unless at least one in-scope case has an embedding, and a provider
+    failure degrades to keyword-only retrieval instead of failing the request.
+    """
+    emb_stmt = stmt.where(MockGrievanceHistory.embedding.is_not(None))
+    rows: list[MockGrievanceHistory] = []
+    if dialect == "postgresql":
+        if db.execute(emb_stmt.limit(1)).first() is None:
+            return []
+    else:
+        rows = list(db.scalars(emb_stmt).all())
+        if not rows:
+            return []
+
+    try:
+        svc = embedding_service or get_embedding_service(force_mock=False)
+        query_vector = svc.embed_query(query_text)
+    except EmbeddingError:
+        logger.warning("Embedding provider unavailable for case memory; using keyword retrieval only.")
+        return []
+
+    if dialect == "postgresql":
+        try:
+            dist = MockGrievanceHistory.embedding.cosine_distance(query_vector)
+            with db.begin_nested():
+                found = db.execute(
+                    emb_stmt.add_columns(dist.label("dist"))
+                    .order_by(dist.asc(), MockGrievanceHistory.grievance_id.asc())
+                    .limit(candidate_k)
+                ).all()
+        except SQLAlchemyError:
+            logger.warning("pgvector case-memory query failed; using keyword retrieval only.")
+            return []
+        ranked = [(row, 1.0 - float(d)) for row, d in found]
+    else:
+        ranked = [(row, _cosine_similarity(query_vector, row.embedding or [])) for row in rows]
+        ranked.sort(key=lambda item: (-item[1], item[0].grievance_id))
+        ranked = ranked[:candidate_k]
+    return [(row, round(sim, 4)) for row, sim in ranked if sim >= min_similarity]
+
+
 def retrieve_historical_cases(
     db: Session,
     *,
@@ -449,8 +515,17 @@ def retrieve_historical_cases(
     category_id: str | None = None,
     top_k: int = 3,
     min_relevance_score: float = 0.15,
+    embedding_service: EmbeddingService | None = None,
+    allow_semantic: bool = True,
+    min_semantic_similarity: float = HISTORY_MIN_SEMANTIC_SIMILARITY,
 ) -> list[HistoricalCaseEvidence]:
     """Retrieve RBAC-scoped, PII-redacted historical grievance cases from MockGrievanceHistory.
+
+    Ranking is hybrid: keyword/full-text relevance fused with semantic similarity (Reciprocal
+    Rank Fusion) so a complaint in Marathi or Hindi can match an English past case. Semantic
+    ranking is used only for cases that have an embedding and only when ``allow_semantic`` is
+    true; otherwise (or if the embedding provider fails) retrieval is keyword-only. Each result
+    says which method found it in ``retrieval_source``.
 
     Access rules:
     - CITIZEN: returns [] (historical cases are internal officer/admin memory only).
@@ -463,7 +538,7 @@ def retrieve_historical_cases(
         return []
 
     query_tokens = tokenize_query(query_text)
-    if not query_tokens:
+    if not query_tokens and not (allow_semantic and query_text.strip()):
         return []
 
     stmt = select(MockGrievanceHistory)
@@ -483,7 +558,7 @@ def retrieve_historical_cases(
     dialect = db.get_bind().dialect.name
     scored: list[tuple[float, MockGrievanceHistory, Literal["HISTORICAL_FTS", "HISTORICAL_LEXICAL"]]] = []
 
-    if dialect == "postgresql":
+    if query_tokens and dialect == "postgresql":
         fts_terms = [
             cleaned
             for tok in query_tokens
@@ -513,7 +588,7 @@ def retrieve_historical_cases(
                 norm_rank = round(min(1.0, float(rank or 0.0)), 4)
                 if norm_rank >= min_relevance_score:
                     scored.append((norm_rank, row, "HISTORICAL_FTS"))
-    else:
+    elif query_tokens:
         rows = list(db.scalars(stmt).all())
         for row in rows:
             title_text = f"{row.category} {row.subcategory}"
@@ -521,10 +596,44 @@ def retrieve_historical_cases(
             s = _lexical_score(query_tokens, title=title_text, chunk_text=body_text)
             if s >= min_relevance_score:
                 scored.append((s, row, "HISTORICAL_LEXICAL"))
-
     scored.sort(key=lambda item: (-item[0], item[1].grievance_id))
+
+    semantic: list[tuple[MockGrievanceHistory, float]] = []
+    if allow_semantic and query_text.strip():
+        semantic = _semantic_history_ranking(
+            db,
+            stmt,
+            query_text=query_text,
+            dialect=dialect,
+            embedding_service=embedding_service,
+            candidate_k=max(top_k * 4, 20),
+            min_similarity=min_semantic_similarity,
+        )
+
+    # (final score, row, source) in final order.
+    ordered: list[tuple[float, MockGrievanceHistory, str]]
+    if not semantic:
+        ordered = [(score, row, src) for score, row, src in scored[:top_k]]
+    else:
+        keyword_by_id = {row.grievance_id: (score, row, src) for score, row, src in scored}
+        semantic_by_id = {row.grievance_id: (row, sim) for row, sim in semantic}
+        fused = reciprocal_rank_fusion(
+            [[row.grievance_id for _s, row, _src in scored], [row.grievance_id for row, _ in semantic]],
+            k=60,
+        )
+        ordered = []
+        for gid, _rrf in fused[:top_k]:
+            in_kw = gid in keyword_by_id
+            in_sem = gid in semantic_by_id
+            if in_sem:
+                row, sim = semantic_by_id[gid]
+                ordered.append((sim, row, "HISTORICAL_HYBRID_RRF" if in_kw else "HISTORICAL_VECTOR"))
+            else:
+                score, row, src = keyword_by_id[gid]
+                ordered.append((score, row, src))
+
     results: list[HistoricalCaseEvidence] = []
-    for score, row, src_label in scored[:top_k]:
+    for score, row, src_label in ordered:
         redacted_complaint = redact_grievance_text(
             row.complaint_text,
             policy_sensitive=row.sensitive,

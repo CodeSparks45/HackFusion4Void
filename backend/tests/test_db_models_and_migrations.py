@@ -115,6 +115,10 @@ def test_alembic_upgrade_check_and_downgrade_roundtrip(tmp_path: Path) -> None:
             "ai_auto_closed",
             "data_origin",
             "ingested_at",
+            "embedding",
+            "embedding_provider",
+            "embedding_model",
+            "embedded_at",
         }
     finally:
         engine.dispose()

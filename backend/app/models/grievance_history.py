@@ -6,6 +6,7 @@ from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Int
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.knowledge import EmbeddingVectorType
 
 
 class MockGrievanceHistory(Base):
@@ -54,6 +55,12 @@ class MockGrievanceHistory(Base):
     resolution_actor: Mapped[str] = mapped_column(String(64), nullable=False)
     ai_auto_closed: Mapped[bool] = mapped_column(Boolean, nullable=False)
     data_origin: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Semantic case memory. Sensitive and identity-hiding rows are never embedded, so their text
+    # is never sent to an embedding provider; they stay keyword-searchable only.
+    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingVectorType(768), nullable=True)
+    embedding_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

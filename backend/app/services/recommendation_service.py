@@ -445,6 +445,9 @@ def generate_resolution_recommendation(
         category_id=ctx.category_id,
         top_k=3,
         min_relevance_score=payload.min_relevance_score,
+        embedding_service=embedding_service,
+        # Sensitive and identity-hiding complaints are never sent to an embedding provider.
+        allow_semantic=not (grievance.policy_sensitive or grievance.policy_identity_hiding),
     )
     # Release any read transaction locks prior to outbound LLM invocation.
     db.rollback()

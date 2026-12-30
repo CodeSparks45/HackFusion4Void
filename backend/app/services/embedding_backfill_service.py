@@ -75,3 +75,64 @@ def backfill_pending_embeddings(
             processed += len(batch)
 
     return processed, indexed, failed
+
+
+def history_embedding_text(row) -> str:
+    """Text embedded for a past case: the problem as the citizen described it, not the fix."""
+    return f"{row.category}. {row.subcategory}. {row.complaint_text}".strip()
+
+
+def backfill_history_embeddings(
+    db: Session,
+    *,
+    embedding_service: EmbeddingService | None = None,
+    batch_size: int = 25,
+    limit: int | None = None,
+    reembed_all: bool = False,
+) -> tuple[int, int, int]:
+    """Embed past cases so case memory can match by meaning, in any language.
+
+    Resumable and idempotent: only rows without an embedding are processed unless ``reembed_all``.
+    Sensitive and identity-hiding cases are skipped on purpose; their text is never sent to an
+    embedding provider. Returns (processed, indexed, failed).
+    """
+    from app.db.types import utc_now
+    from app.models.grievance_history import MockGrievanceHistory
+
+    emb_svc = embedding_service or get_embedding_service(settings)
+    stmt = select(MockGrievanceHistory).where(
+        MockGrievanceHistory.sensitive.is_(False),
+        MockGrievanceHistory.identity_hiding.is_(False),
+    )
+    if not reembed_all:
+        stmt = stmt.where(MockGrievanceHistory.embedding.is_(None))
+    stmt = stmt.order_by(MockGrievanceHistory.grievance_id.asc())
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    rows = list(db.scalars(stmt).all())
+
+    processed = indexed = failed = 0
+    provider_name = getattr(emb_svc, "provider_name", settings.ai_embedding_provider)
+    model_name = getattr(emb_svc, "model_name", settings.ai_embedding_model)
+    for i in range(0, len(rows), batch_size):
+        batch = rows[i : i + batch_size]
+        try:
+            vectors = emb_svc.embed_texts(
+                [history_embedding_text(r) for r in batch], task_type="RETRIEVAL_DOCUMENT"
+            )
+            if len(vectors) != len(batch):
+                raise ValueError(f"Expected {len(batch)} embeddings, got {len(vectors)}.")
+            now = utc_now()
+            for row, vec in zip(batch, vectors):
+                row.embedding = vec
+                row.embedding_provider = provider_name
+                row.embedding_model = model_name
+                row.embedded_at = now
+            db.commit()
+            indexed += len(batch)
+        except Exception as exc:  # isolate: one bad batch never stops the rest
+            db.rollback()
+            logger.warning("History embedding batch failed (%s); batch left un-embedded.", type(exc).__name__)
+            failed += len(batch)
+        processed += len(batch)
+    return processed, indexed, failed

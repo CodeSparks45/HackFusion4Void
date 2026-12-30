@@ -84,4 +84,6 @@ class HistoricalCaseEvidence(BaseModel):
     complaint_excerpt: str
     resolution_excerpt: str | None = None
     score: float = Field(ge=0.0)
-    retrieval_source: Literal["HISTORICAL_FTS", "HISTORICAL_LEXICAL"]
+    retrieval_source: Literal[
+        "HISTORICAL_FTS", "HISTORICAL_LEXICAL", "HISTORICAL_VECTOR", "HISTORICAL_HYBRID_RRF"
+    ]
