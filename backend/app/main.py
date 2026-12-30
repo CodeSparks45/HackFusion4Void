@@ -1,6 +1,7 @@
 """FastAPI application entry point with correlation middleware and Phase 3 API routers."""
 
 from collections.abc import AsyncIterator
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -30,6 +31,7 @@ from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.location import router as location_router
 from app.api.v1.officer_grievances import router as officer_grievances_router
 from app.api.v1.recommendations import router as recommendations_router
+from app.api.v1.escalation_timeline import router as escalation_timeline_router
 from app.api.v1.sla_actions import router as sla_actions_router
 from app.api.v1.task_dependencies import router as task_dependencies_router
 from app.api.v1.field_verification import router as field_verification_router
@@ -100,6 +102,25 @@ def _ensure_database_is_current() -> None:
         logger.exception("Could not check database migrations at start-up")
 
 
+async def _escalation_sweep_loop(interval_seconds: int) -> None:
+    """Extension 7: check for missed deadlines on a timer (off unless an interval is set)."""
+    from app.api.deps import _get_session_factory
+    from app.services.escalation_sweep_service import sweep_missed_deadlines
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            def _once() -> None:
+                with _get_session_factory()() as session:
+                    sweep_missed_deadlines(session)
+
+            await asyncio.to_thread(_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduled escalation sweep failed")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Log active database diagnostic (without credentials) and dispose engines on shutdown."""
@@ -111,9 +132,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         diag["db_mode"],
     )
     _ensure_database_is_current()
+    sweep_task = None
+    if settings.escalation_sweep_interval_seconds > 0:
+        sweep_task = asyncio.create_task(_escalation_sweep_loop(settings.escalation_sweep_interval_seconds))
     try:
         yield
     finally:
+        if sweep_task is not None:
+            sweep_task.cancel()
         dispose_cached_engines()
 
 
@@ -171,6 +197,7 @@ app.include_router(admin_audit_logs_router)
 app.include_router(autonomous_routing_router)
 app.include_router(task_dependencies_router)
 app.include_router(field_verification_router)
+app.include_router(escalation_timeline_router)
 
 
 @app.get("/health", tags=["health"])

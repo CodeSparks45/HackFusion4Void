@@ -783,3 +783,35 @@ export async function reviewRepairVerification(
     { method: 'POST', token, body: { decision, note } },
   )
 }
+
+// ---- Extension 7: escalation timeline ----
+
+export interface CaseTimelineEvent {
+  at: string
+  kind: 'CREATED' | 'STATUS_CHANGE' | 'ESCALATED' | 'HUMAN_INTERVENTION' | 'ASSIGNED' | 'NOTIFIED' | string
+  title: string
+  detail: string | null
+}
+
+export interface CaseTimeline {
+  grievance_id: string
+  status: string
+  created_at: string
+  age_hours: number
+  original_due_at: string
+  current_level: number
+  current_level_label: string
+  current_deadline_at: string
+  is_overdue: boolean
+  needs_human_intervention: boolean
+  deadlines: string[]
+  events: CaseTimelineEvent[]
+}
+
+export async function fetchCaseTimeline(token: string, grievanceId: string): Promise<CaseTimeline> {
+  const data = await opsRequest<CaseTimeline>(
+    `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/escalation-timeline`,
+    { token },
+  )
+  return { ...data, events: Array.isArray(data.events) ? data.events : [], deadlines: data.deadlines ?? [] }
+}

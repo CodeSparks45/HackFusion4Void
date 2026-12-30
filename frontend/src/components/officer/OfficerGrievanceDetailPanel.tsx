@@ -29,6 +29,7 @@ import {
   ResolutionRecommendationPanel,
   type CaseContextSummary,
 } from '../ResolutionRecommendationPanel.tsx'
+import { EscalationTimelinePanel } from './EscalationTimelinePanel.tsx'
 import { RepairProofPanel } from './RepairProofPanel.tsx'
 import { WorkflowOrchestrationPanel } from '../WorkflowOrchestrationPanel.tsx'
 import { TaskDependencyPanel } from '../routing/TaskDependencyPanel.tsx'
@@ -834,6 +835,12 @@ export function OfficerGrievanceDetailPanel({
                     )}
                   </div>
                 </div>
+
+                <EscalationTimelinePanel
+                  token={token}
+                  grievanceId={detail.grievance_id}
+                  refreshKey={`${detail.status}-${detail.status_history?.length ?? 0}`}
+                />
 
                 {role === 'OFFICER' && (
                   <RepairProofPanel
