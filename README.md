@@ -4,9 +4,11 @@ Agentic AI-powered Intelligent Grievance Redressal System built with React 19 + 
 
 ---
 
-## Demo Login Accounts
+## Demo Login Credentials
 
-MaziTakrar provides dedicated demo accounts for authorized evaluators to explore the Citizen Portal, Officer Workspace, and Admin Dashboard. For security, plaintext passwords are **not** stored in this repository — request the current demo credentials through the authorized evaluation channel.
+MaziTakrar provides dedicated demo accounts for HackFusion 4.0 evaluators to explore the Citizen Portal, Officer Workspace, and Admin Dashboard.
+
+> **Evaluation Sandbox Notice:** These are dedicated hackathon demo accounts only (no real citizen data). Do not submit personal or sensitive information. Rotate or disable these accounts after judging ends.
 
 ### Application URLs
 
@@ -22,19 +24,19 @@ MaziTakrar provides dedicated demo accounts for authorized evaluators to explore
 - **No Email OTP or Verification:** Email verification links, OTP codes, resend flows, and staff email MFA challenges are not required.
 - **Account Provisioning Rules:** Public registration only creates **Citizen** accounts. **Admin** and **Officer** accounts are provisioned strictly through authorized Admin functionality (or the approved CLI bootstrap mechanism).
 
-### Demo Accounts
+### Demo Account Credentials
 
-| Role | Email | Department | Credentials |
+| Role | Email | Password | Department |
 |---|---|---|---|
-| `ADMIN` | `demo.admin@mazitakrar.local` | N/A | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.water@mazitakrar.local` | D002 - Water Supply | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.pwd@mazitakrar.local` | D001 - Public Works | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.sanitation@mazitakrar.local` | D003 - Sanitation | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.streetlight@mazitakrar.local` | D005 - Electricity Distribution | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.roads@mazitakrar.local` | D001 - Public Works | Provided separately (not stored in Git) |
-| `OFFICER` | `demo.officer.general@mazitakrar.local` | D020 - District Grievance Coordination Cell | Provided separately (not stored in Git) |
-| `CITIZEN` | `demo.citizen1@mazitakrar.local` | N/A | Provided separately (not stored in Git) |
-| `CITIZEN` | `demo.citizen2@mazitakrar.local` | N/A | Provided separately (not stored in Git) |
+| `ADMIN` | `demo.admin@mazitakrar.local` | `@%%z1ma%Hku5tEe5zY` | N/A |
+| `OFFICER` | `demo.officer.water@mazitakrar.local` | `0bb6y-2Ltq@#D7_%MR` | D002 - Water Supply |
+| `OFFICER` | `demo.officer.pwd@mazitakrar.local` | `%%Kmk^l%#5jbPqdLmj` | D001 - Public Works |
+| `OFFICER` | `demo.officer.sanitation@mazitakrar.local` | `e9furQE#WYlJslRu9M` | D003 - Sanitation |
+| `OFFICER` | `demo.officer.streetlight@mazitakrar.local` | `I6S8BaxpaE26zZ&t!D` | D005 - Electricity Distribution |
+| `OFFICER` | `demo.officer.roads@mazitakrar.local` | `8Qz2pXH20BOnnk5fw%` | D001 - Public Works |
+| `OFFICER` | `demo.officer.general@mazitakrar.local` | `fQ@8NJjh4NJEpv9zF6` | D020 - District Grievance Coordination Cell |
+| `CITIZEN` | `demo.citizen1@mazitakrar.local` | `GCWgnq8LQ2OrN#6#5S` | N/A |
+| `CITIZEN` | `demo.citizen2@mazitakrar.local` | `GCs0Iv5ebfM%cM_yGH` | N/A |
 
 ### Login Instructions
 
