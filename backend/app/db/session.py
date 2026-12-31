@@ -19,6 +19,14 @@ def sqlite_write_ctx(db: Session):
     return sqlite_write_lock if db.get_bind().dialect.name == "sqlite" else nullcontext()
 
 
+def normalize_database_url(url: str) -> str:
+    """Render and Heroku hand out `postgres://` or `postgresql://`; this app uses the psycopg 3 driver."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def require_database_url(database_url: str | None = None) -> str:
     """Return a configured, driver-normalized database URL or raise a clear configuration error."""
     resolved = database_url or settings.effective_database_url
@@ -47,6 +55,9 @@ def get_database_diagnostic(database_url: str | None = None) -> dict[str, str]:
 
 
 def create_db_engine(database_url: str) -> Engine:
+    """Create a SQLAlchemy Engine for PostgreSQL or SQLite test databases."""
+    database_url = normalize_database_url(database_url)
+    is_sqlite = database_url.startswith("sqlite")
     """Create a SQLAlchemy Engine for PostgreSQL (psycopg v3) or SQLite test databases."""
     normalized_url = normalize_database_url(database_url)
     is_sqlite = normalized_url.startswith("sqlite")

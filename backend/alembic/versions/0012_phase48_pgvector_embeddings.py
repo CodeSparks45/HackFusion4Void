@@ -22,6 +22,8 @@ EMBEDDING_DIMENSIONS = 768
 def upgrade() -> None:
     dialect = op.get_bind().dialect.name
     if dialect == "postgresql":
+        # Managed databases (for example Render) start without pgvector; this is a no-op where it exists.
+        op.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
         op.add_column(
             "knowledge_chunks",
             sa.Column("embedding", Vector(EMBEDDING_DIMENSIONS), nullable=True),
