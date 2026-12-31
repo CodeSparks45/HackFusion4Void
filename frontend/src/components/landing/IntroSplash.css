@@ -1,0 +1,291 @@
+/* Scoped styles for MaziTakrar animated IntroSplash overlay */
+.intro-stage {
+  --intro-lime: #c8ff2e;
+  --intro-ink: #111610;
+  --intro-muted: #52606d;
+  --intro-line: #dce2e6;
+  --intro-silver: #e9edf0;
+  --intro-cream: #f8f7f3;
+  --intro-heading: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --intro-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --intro-mr: 'Noto Sans Devanagari', 'Plus Jakarta Sans', system-ui, sans-serif;
+
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: var(--intro-body);
+  color: var(--intro-ink);
+  overflow: hidden;
+  cursor: pointer;
+  background:
+    radial-gradient(ellipse 46% 22% at 0 0, rgba(210, 255, 70, 0.45), transparent 75%),
+    radial-gradient(ellipse 52% 26% at 100% 62%, rgba(202, 255, 48, 0.35), transparent 78%),
+    #f4f6f4;
+}
+
+.intro-stage *,
+.intro-stage *::before,
+.intro-stage *::after {
+  box-sizing: border-box;
+}
+
+.intro-wipe {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 220vmax;
+  height: 220vmax;
+  border-radius: 50%;
+  background: var(--intro-lime);
+  transform: translate(-50%, -50%) scale(0);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.intro-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.intro-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: min(92vw, 640px);
+}
+
+.intro-logo {
+  width: clamp(112px, 24vw, 150px);
+  height: auto;
+  overflow: visible;
+}
+
+/* Reduced-motion / static-first defaults keep mark & branding visible cleanly */
+.intro-outline {
+  fill: none;
+  stroke: var(--intro-ink);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  opacity: 0.35;
+}
+
+.intro-solid {
+  fill: var(--intro-ink);
+  opacity: 1;
+}
+
+.intro-mr {
+  margin-top: 26px;
+  font-family: var(--intro-mr);
+  font-weight: 800;
+  font-size: clamp(32px, 5.4vw, 52px);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  display: flex;
+  gap: 0.3em;
+}
+
+.intro-word {
+  display: inline-block;
+  opacity: 1;
+}
+
+.intro-en {
+  margin-top: 6px;
+  font-family: var(--intro-heading);
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--intro-muted);
+  letter-spacing: 0.02em;
+  opacity: 1;
+}
+
+.intro-bar {
+  margin-top: 28px;
+  width: 160px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--intro-silver);
+  overflow: hidden;
+  opacity: 1;
+}
+
+.intro-bar-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--intro-ink);
+}
+
+.intro-from {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--intro-muted);
+  opacity: 1;
+}
+
+.intro-from-brand {
+  color: var(--intro-ink);
+  font-family: var(--intro-heading);
+  font-weight: 700;
+}
+
+.intro-skip {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top, 18px));
+  right: max(18px, env(safe-area-inset-right, 18px));
+  z-index: 3;
+  border: 1.5px solid var(--intro-line);
+  background: #ffffff;
+  color: var(--intro-ink);
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.intro-skip:hover {
+  background: var(--intro-cream);
+}
+
+.intro-skip:focus-visible {
+  outline: 2px solid #5c8500;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .intro-outline {
+    opacity: 0;
+  }
+
+  .intro-solid {
+    opacity: 0;
+    transform-origin: center;
+  }
+
+  .intro-logo.is-formed .intro-outline {
+    animation: intro-trace 0.4s ease forwards;
+  }
+
+  .intro-logo.is-formed .intro-solid {
+    animation: intro-solid-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.25s forwards;
+  }
+
+  .intro-word {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(26px) rotateX(55deg);
+    transform-origin: 50% 100%;
+  }
+
+  .intro-word.is-in {
+    animation: intro-word-in 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .intro-en {
+    opacity: 0;
+  }
+
+  .intro-en.is-in {
+    animation: intro-spread 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .intro-bar {
+    opacity: 0;
+  }
+
+  .intro-bar.is-in {
+    opacity: 1;
+    transition: opacity 0.3s ease;
+  }
+
+  .intro-bar-fill {
+    width: 0;
+  }
+
+  .intro-bar.is-run .intro-bar-fill {
+    animation: intro-load 1.1s cubic-bezier(0.6, 0, 0.2, 1) forwards;
+  }
+
+  .intro-from {
+    opacity: 0;
+  }
+
+  .intro-from.is-in {
+    opacity: 1;
+    transition: opacity 0.5s ease;
+  }
+
+  .intro-wipe.is-go {
+    animation: intro-wipe 0.85s cubic-bezier(0.7, 0, 0.2, 1) forwards;
+  }
+}
+
+@media (max-width: 480px) {
+  .intro-skip {
+    top: max(12px, env(safe-area-inset-top, 12px));
+    right: max(12px, env(safe-area-inset-right, 12px));
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+}
+
+@keyframes intro-trace {
+  to {
+    opacity: 0.35;
+  }
+}
+
+@keyframes intro-solid-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7) rotate(-6deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes intro-word-in {
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+@keyframes intro-spread {
+  from {
+    opacity: 0;
+    letter-spacing: 0.6em;
+  }
+  to {
+    opacity: 1;
+    letter-spacing: 0.02em;
+  }
+}
+
+@keyframes intro-load {
+  to {
+    width: 100%;
+  }
+}
+
+@keyframes intro-wipe {
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}

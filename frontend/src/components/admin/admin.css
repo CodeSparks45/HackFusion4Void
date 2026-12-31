@@ -328,6 +328,11 @@
   color: var(--ad-ink);
 }
 
+.ad-badge-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
 .ad-badge-warn {
   background: var(--ad-warn-bg);
   color: var(--ad-warn);

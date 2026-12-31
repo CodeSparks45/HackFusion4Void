@@ -68,6 +68,7 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
   })
 
   it('supports /register with confirm password validation, immediate citizen creation, and login', async () => {
+  it('creates a citizen account and sends the user to login without signing in', async () => {
     let registerCalls = 0
     let loginCalls = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,6 +96,12 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
       }
       if (url === '/api/v1/auth/login') {
         loginCalls += 1
+        return jsonResponse({ email_verified: true }, 201)
+      }
+      if (url === '/api/v1/auth/login') {
+        loginCalls += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as { email?: string }
+        expect(body.email).toBe('asha@example.org')
         return jsonResponse({
           access_token: 'tok-cit',
           token_type: 'bearer',
@@ -150,6 +157,10 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
     await waitFor(() => expect(loginCalls).toBe(1))
     await waitFor(() => expect(onAuth).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('heading', { name: /Verify Your Email/i })).not.toBeInTheDocument()
+    await waitFor(() => expect(registerCalls).toBe(1))
+    await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('login'))
+    expect(loginCalls).toBe(0)
+    expect(onAuth).not.toHaveBeenCalled()
   })
 
   it('routes /login and /register directly in App', () => {

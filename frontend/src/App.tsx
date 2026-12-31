@@ -7,6 +7,7 @@ import { logoutSession, restoreSession } from './api/intakeClient.ts'
 import { AuthExperiencePage } from './components/auth/AuthExperiencePage.tsx'
 import { RoleSelectionPage } from './components/auth/RoleSelectionPage.tsx'
 import { CitizenPortal } from './components/citizen/CitizenPortal.tsx'
+import { IntroSplash } from './components/landing/IntroSplash.tsx'
 import { LandingPage } from './components/landing/LandingPage.tsx'
 import { OfficerPortal as OperationsWorkspace } from './components/officer/OfficerPortal.tsx'
 import type { AuthTokenResponse } from './types/intake.ts'
@@ -23,6 +24,25 @@ type AppRoute =
   | '/admin'
 
 const PROTECTED_ROUTES: ReadonlySet<AppRoute> = new Set(['/citizen', '/officer', '/admin'])
+const INTRO_SEEN_KEY = 'mazi_takrar_intro_seen'
+
+function hasSeenIntroInTab(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    return window.sessionStorage.getItem(INTRO_SEEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markIntroSeenInTab(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(INTRO_SEEN_KEY, '1')
+  } catch {
+    // Ignore storage unavailability (e.g. restricted private browsing).
+  }
+}
 
 function resolveRoute(pathname: string): AppRoute {
   if (pathname === '/select-role') return '/select-role'
@@ -48,6 +68,12 @@ export function App() {
   const [sessionChecking, setSessionChecking] = useState(true)
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? resolveRoute(window.location.pathname) : '/',
+  )
+  const [showIntro, setShowIntro] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      resolveRoute(window.location.pathname) === '/' &&
+      !hasSeenIntroInTab(),
   )
 
   useEffect(() => {
@@ -86,7 +112,15 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  function handleIntroDone() {
+    markIntroSeenInTab()
+    setShowIntro(false)
+  }
+
   function navigateTo(next: AppRoute, options?: { replace?: boolean }) {
+    if (showIntro && next !== '/') {
+      handleIntroDone()
+    }
     setRoute(next)
     if (typeof window !== 'undefined' && window.location.pathname !== next) {
       if (options?.replace) {
@@ -165,10 +199,13 @@ export function App() {
       )
     }
     return (
-      <LandingPage
-        onAuthenticated={handleAuthenticated}
-        onNavigateAuth={(mode) => navigateTo(mode === 'register' ? '/register' : '/select-role')}
-      />
+      <>
+        <LandingPage
+          onAuthenticated={handleAuthenticated}
+          onNavigateAuth={(mode) => navigateTo(mode === 'register' ? '/register' : '/select-role')}
+        />
+        {showIntro && effectiveRoute === '/' && <IntroSplash onDone={handleIntroDone} />}
+      </>
     )
   }
 

@@ -62,6 +62,9 @@ def _ensure_database_is_current() -> None:
         url = settings.effective_database_url
         if not url:
             return
+        from app.db.session import normalize_database_url
+
+        url = normalize_database_url(url)
         cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         cfg.set_main_option("sqlalchemy.url", url)
         script = ScriptDirectory.from_config(cfg)

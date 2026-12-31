@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 import uuid
 
+from fastapi import Depends
+
 from app.ai.errors import sanitize_error_message
 from app.config import Settings, settings as default_settings
 from app.models.communication import CommunicationDeliveryStatus
@@ -69,8 +71,17 @@ class MockCommunicationDeliveryProvider(CommunicationDeliveryProvider):
         )
 
 
+def _current_settings() -> Settings:
+    """Zero-argument dependency so FastAPI never treats Settings as a request body.
+
+    A pydantic model with a default as a route/dependency parameter is exposed in the
+    public OpenAPI schema together with that default (i.e. the live secrets).
+    """
+    return default_settings
+
+
 def get_communication_delivery_provider(
-    app_settings: Settings = default_settings,
+    app_settings: Settings = Depends(_current_settings),
 ) -> CommunicationDeliveryProvider:
     """Resolve the configured delivery provider (no hardcoded external credentials)."""
     configured = app_settings.communication_delivery_provider.strip().lower()
