@@ -17,7 +17,6 @@ from app.core.security import (
     run_dummy_password_verify,
     verify_password,
 )
-from app.models.refresh_token import RefreshToken
 from app.db.session import sqlite_write_ctx, sqlite_write_lock
 from app.db.types import utc_now
 from app.models.audit_log import (
@@ -36,6 +35,7 @@ from app.models.grievance_status_history import (
     GrievanceStatusHistory,
     HistoryActorType,
 )
+from app.models.refresh_token import RefreshToken
 from app.models.user import User, UserRole
 from app.schemas.auth import (
     AdminCreateUserRequest,
@@ -206,7 +206,7 @@ def register_citizen(db: Session, payload: CitizenRegisterRequest) -> User:
         department_id=None,
         can_handle_sensitive=False,
         is_active=True,
-        email_verified=False,
+        email_verified=True,
         token_version=1,
     )
     return _commit_new_user(

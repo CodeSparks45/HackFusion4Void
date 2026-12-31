@@ -4,22 +4,11 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from app.services.email_otp_service import (
-    issue_citizen_email_otp,
-    verify_citizen_email_otp,
-)
-from app.services.mfa_service import (
-    create_mfa_login_challenge,
-    is_mfa_required_for_user,
-    resend_mfa_email_otp,
-    verify_mfa_challenge,
-)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import extract_raw_token, get_current_user, get_db
 from app.config import require_jwt_secret_key, settings
-from app.core.security import TokenValidationError, decode_access_token
 from app.core.rate_limit import (
     RateLimitExceededError,
     enforce_email_otp_rate_limit,
@@ -27,6 +16,7 @@ from app.core.rate_limit import (
     enforce_mfa_rate_limit,
     enforce_register_rate_limit,
 )
+from app.core.security import TokenValidationError, decode_access_token
 from app.models.audit_log import (
     AuditAction,
     AuditActorType,
@@ -41,7 +31,6 @@ from app.schemas.auth import (
     EmailOtpActionResponse,
     LoginRequest,
     MfaChallengeRequest,
-    MfaEnrollConfirmRequest,
     MfaEnrollConfirmResponse,
     MfaEnrollStartResponse,
     MfaLoginChallengeResponse,
@@ -61,6 +50,14 @@ from app.services.auth_service import (
     revoke_refresh_token_by_raw,
     revoke_refresh_tokens_for_user,
     rotate_refresh_token,
+)
+from app.services.email_otp_service import (
+    issue_citizen_email_otp,
+    verify_citizen_email_otp,
+)
+from app.services.mfa_service import (
+    resend_mfa_email_otp,
+    verify_mfa_challenge,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -161,7 +158,6 @@ def register_citizen_endpoint(
             )
         raise
     user = register_citizen(db, payload)
-    issue_citizen_email_otp(db, user=user, enforce_cooldown=False)
     return UserPublicResponse.model_validate(user)
 
 
@@ -236,21 +232,6 @@ def login_endpoint(
         email=payload.email,
         password=payload.password,
     )
-    if is_mfa_required_for_user(user):
-        # Strictly DO NOT issue access tokens, refresh tokens, or cookies before Email OTP succeeds.
-        raw_challenge, enrollment_required, challenge_ttl, masked_email, cooldown = (
-            create_mfa_login_challenge(db, user=user)
-        )
-        return MfaLoginChallengeResponse(
-            mfa_required=True,
-            mfa_method="email_otp",
-            mfa_enrollment_required=enrollment_required,
-            mfa_challenge_token=raw_challenge,
-            challenge_expires_in=challenge_ttl,
-            resend_cooldown_seconds=cooldown,
-            masked_email=masked_email,
-            role=user.role,
-        )
     refresh_token = issue_refresh_token(db, user_id=user.user_id)
     _set_auth_cookies(
         response,

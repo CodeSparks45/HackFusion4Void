@@ -67,37 +67,19 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
     await waitFor(() => expect(onAuth).toHaveBeenCalledTimes(1))
   })
 
-  it('supports /register citizen creation, 6-digit email OTP verification, and login', async () => {
+  it('creates a citizen account and sends the user to login without signing in', async () => {
     let registerCalls = 0
-    let verifyCalls = 0
-    let resendCalls = 0
+    let loginCalls = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url === '/api/v1/auth/register') {
         registerCalls += 1
-        return jsonResponse({ email_verified: false }, 201)
-      }
-      if (url === '/api/v1/auth/verify-email') {
-        verifyCalls += 1
-        const body = JSON.parse(String(init?.body ?? '{}')) as { email?: string; otp?: string }
-        expect(body.email).toBe('asha@example.org')
-        expect(body.otp).toBe('654321')
-        return jsonResponse({
-          status: 'email_verified',
-          message: 'Email verified successfully.',
-          email_verified: true,
-        })
-      }
-      if (url === '/api/v1/auth/resend-verification-otp') {
-        resendCalls += 1
-        return jsonResponse({
-          status: 'otp_sent',
-          message: 'Resent.',
-          resend_cooldown_seconds: 60,
-          email_verified: false,
-        })
+        return jsonResponse({ email_verified: true }, 201)
       }
       if (url === '/api/v1/auth/login') {
+        loginCalls += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as { email?: string }
+        expect(body.email).toBe('asha@example.org')
         return jsonResponse({
           access_token: 'tok-cit',
           token_type: 'bearer',
@@ -140,17 +122,9 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create Account & Sign In/i }))
 
     await waitFor(() => expect(registerCalls).toBe(1))
-    expect(await screen.findByRole('heading', { name: /Verify Your Email/i })).toBeInTheDocument()
+    await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('login'))
+    expect(loginCalls).toBe(0)
     expect(onAuth).not.toHaveBeenCalled()
-    expect(resendCalls).toBe(0)
-
-    fireEvent.change(screen.getByLabelText(/6-Digit Verification Code/i), {
-      target: { value: '654321' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Verify Email/i }))
-
-    await waitFor(() => expect(verifyCalls).toBe(1))
-    await waitFor(() => expect(onAuth).toHaveBeenCalledTimes(1))
   })
 
   it('routes /login and /register directly in App', () => {
