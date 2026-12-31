@@ -101,29 +101,7 @@ export function AuthExperiencePage({
           return
         }
         onAuthenticated(loginRes)
-        setNotice('Account created. Please sign in with your email and password.')
-        onSwitchMode('login')
-        return
       }
-      const loginRes = await loginCitizen(email.trim(), password)
-      if (isMfaChallenge(loginRes)) {
-        setMfaChallenge(loginRes)
-        setMfaOtpCode('')
-        setMfaResendCooldown(loginRes.resend_cooldown_seconds ?? 60)
-        const target = loginRes.masked_email ? ` ${loginRes.masked_email}` : ' your email'
-        setNotice(
-          `We sent a 6-digit login code to${target}. Enter it below (expires in 5 minutes).`,
-        )
-        return
-      }
-      if (mode === 'official' && loginRes.user.role !== 'ADMIN' && loginRes.user.role !== 'OFFICER') {
-        await logoutSession()
-        setError(
-          'Access denied: Citizen accounts cannot sign in through the Official Portal. Please use Citizen Login.',
-        )
-        return
-      }
-      onAuthenticated(loginRes)
     } catch (err) {
       if (err instanceof ApiClientError) {
         setError(err.message)
