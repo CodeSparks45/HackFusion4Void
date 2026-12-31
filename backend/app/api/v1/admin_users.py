@@ -15,9 +15,7 @@ from app.services.auth_service import (
     admin_create_user,
     admin_list_users,
     admin_update_user,
-    revoke_refresh_tokens_for_user,
 )
-from app.services.mfa_service import admin_reset_user_mfa
 
 router = APIRouter(prefix="/api/v1/admin/users", tags=["admin-users"])
 
@@ -79,15 +77,3 @@ def update_user_as_admin(
         payload=payload,
     )
     return UserPublicResponse.model_validate(updated)
-
-
-@router.post("/{user_id}/mfa/reset", response_model=UserPublicResponse)
-def reset_user_mfa_as_admin(
-    user_id: str,
-    acting_admin: User = Depends(require_roles(UserRole.ADMIN)),
-    db: Session = Depends(get_db),
-) -> UserPublicResponse:
-    """Reset a staff user's TOTP enrollment and revoke active sessions (ADMIN only)."""
-    target = admin_reset_user_mfa(db, acting_admin=acting_admin, target_user_id=user_id)
-    revoke_refresh_tokens_for_user(db, user_id=target.user_id)
-    return UserPublicResponse.model_validate(target)

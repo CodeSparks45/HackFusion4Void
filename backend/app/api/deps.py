@@ -175,15 +175,3 @@ def require_roles(*allowed_roles: UserRole) -> Callable[..., User]:
         return current_user
 
     return _role_guard
-
-
-def require_verified_citizen(
-    current_citizen: User = Depends(require_roles(UserRole.CITIZEN)),
-) -> User:
-    """Block unverified CITIZEN accounts from creating drafts or submitting grievances."""
-    if not current_citizen.email_verified:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Please verify your email address before submitting grievances.",
-        )
-    return current_citizen

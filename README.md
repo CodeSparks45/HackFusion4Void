@@ -4,6 +4,62 @@ Agentic AI-powered Intelligent Grievance Redressal System built with React 19 + 
 
 ---
 
+## Demo Login Credentials
+
+MaziTakrar provides dedicated demo accounts for evaluators to explore the Citizen Portal, Officer Workspace, and Admin Dashboard. Use the credentials below to access the application.
+
+### Application URLs
+
+- **Live Website:** https://mazitakrar-frontend.vercel.app
+- **Citizen Login:** https://mazitakrar-frontend.vercel.app/login
+- **Officer/Admin Login:** https://mazitakrar-frontend.vercel.app/official-login
+- **Citizen Signup:** https://mazitakrar-frontend.vercel.app/register
+
+### Authentication Overview
+
+- **Citizen Signup:** Uses **Full Name**, **Email Address**, **Password**, and **Confirm Password** (frontend validation).
+- **Citizen, Officer, and Admin Login:** Uses **Email + Password** directly.
+- **No Email OTP or Verification:** Email verification links, OTP codes, resend flows, and staff email MFA challenges are not required.
+- **Account Provisioning Rules:** Public registration only creates **Citizen** accounts. **Admin** and **Officer** accounts are provisioned strictly through authorized Admin functionality (or the approved CLI bootstrap mechanism).
+
+### Demo Account Credentials
+
+| Role | Email | Password | Department |
+|---|---|---|---|
+| `ADMIN` | `demo.admin@mazitakrar.local` | Pending verified credential | N/A |
+| `OFFICER` | `demo.officer.water@mazitakrar.local` | Pending verified credential | D002 - Water Supply |
+| `OFFICER` | `demo.officer.pwd@mazitakrar.local` | Pending verified credential | D001 - Public Works |
+| `OFFICER` | `demo.officer.sanitation@mazitakrar.local` | Pending verified credential | D003 - Sanitation |
+| `OFFICER` | `demo.officer.streetlight@mazitakrar.local` | Pending verified credential | D005 - Electricity Distribution |
+| `OFFICER` | `demo.officer.roads@mazitakrar.local` | Pending verified credential | D001 - Public Works |
+| `OFFICER` | `demo.officer.general@mazitakrar.local` | Pending verified credential | D020 - District Grievance Coordination Cell |
+| `CITIZEN` | `demo.citizen1@mazitakrar.local` | Pending verified credential | N/A |
+| `CITIZEN` | `demo.citizen2@mazitakrar.local` | Pending verified credential | N/A |
+
+### Login Instructions
+
+#### Citizen
+1. Open the Citizen Login URL (`https://mazitakrar-frontend.vercel.app/login`).
+2. Enter the demo citizen email and password.
+3. Click **Sign In** (Login).
+4. Explore grievance submission, grievance tracking, and citizen services.
+
+#### Officer
+1. Open the Officer/Admin Login URL (`https://mazitakrar-frontend.vercel.app/official-login`).
+2. Enter the officer email and password and click **Sign In** (no email OTP required).
+3. Explore assigned department grievances, grievance status updates, and officer functionality.
+
+#### Admin
+1. Open the Officer/Admin Login URL (`https://mazitakrar-frontend.vercel.app/official-login`).
+2. Enter the admin email and password and click **Sign In** (no email OTP required).
+3. Explore user management, departments, grievance administration, and analytics.
+
+### Account Security Note
+
+> These accounts are intended only for authorized project demonstrations. Do not use demo credentials for personal or production data.
+
+---
+
 ## Key Capabilities
 
 - **Multilingual Citizen Intake:** Text, voice, and multi-image evidence upload (up to 5 JPEG/PNG/WebP photos, 5 MB each) with multimodal hints, safe probabilistic provenance/risk assessment (inconclusive/flagged images never auto-reject complaints), and 6-language UI (`en`, `hi`, `mr`, `hi-Latn`, `gu`, `ur` with RTL support).
