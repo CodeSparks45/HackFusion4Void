@@ -26,15 +26,15 @@ MaziTakrar provides dedicated demo accounts for evaluators to explore the Citize
 
 | Role | Email | Password | Department |
 |---|---|---|---|
-| `ADMIN` | `demo.admin@mazitakrar.local` | Pending verified credential | N/A |
-| `OFFICER` | `demo.officer.water@mazitakrar.local` | Pending verified credential | D002 - Water Supply |
-| `OFFICER` | `demo.officer.pwd@mazitakrar.local` | Pending verified credential | D001 - Public Works |
-| `OFFICER` | `demo.officer.sanitation@mazitakrar.local` | Pending verified credential | D003 - Sanitation |
-| `OFFICER` | `demo.officer.streetlight@mazitakrar.local` | Pending verified credential | D005 - Electricity Distribution |
-| `OFFICER` | `demo.officer.roads@mazitakrar.local` | Pending verified credential | D001 - Public Works |
-| `OFFICER` | `demo.officer.general@mazitakrar.local` | Pending verified credential | D020 - District Grievance Coordination Cell |
-| `CITIZEN` | `demo.citizen1@mazitakrar.local` | Pending verified credential | N/A |
-| `CITIZEN` | `demo.citizen2@mazitakrar.local` | Pending verified credential | N/A |
+| `ADMIN` | `demo.admin@mazitakrar.local` | `xxR7Yhct%aSPA0cd` | N/A |
+| `OFFICER` | `demo.officer.water@mazitakrar.local` | `2&x%Xoz@nvFdEaxL` | D002 - Water Supply |
+| `OFFICER` | `demo.officer.pwd@mazitakrar.local` | `oqH*z%BD^onTv4Xw` | D001 - Public Works |
+| `OFFICER` | `demo.officer.sanitation@mazitakrar.local` | `8&L!ijNiViH_y#R!` | D003 - Sanitation |
+| `OFFICER` | `demo.officer.streetlight@mazitakrar.local` | `xiTjxlVy!0-7SXW5` | D005 - Electricity Distribution |
+| `OFFICER` | `demo.officer.roads@mazitakrar.local` | `*AIo1AARk##bL-oo` | D001 - Public Works |
+| `OFFICER` | `demo.officer.general@mazitakrar.local` | `Ro^7*#4w!ksMJgO3` | D020 - District Grievance Coordination Cell |
+| `CITIZEN` | `demo.citizen1@mazitakrar.local` | `byp5znFe0dZtR*d#` | N/A |
+| `CITIZEN` | `demo.citizen2@mazitakrar.local` | `6-GeXV_CCJ_3CV_&` | N/A |
 
 ### Login Instructions
 
