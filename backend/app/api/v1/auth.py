@@ -4,20 +4,11 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from app.services.email_otp_service import (
-    issue_citizen_email_otp,
-    verify_citizen_email_otp,
-)
-from app.services.mfa_service import (
-    resend_mfa_email_otp,
-    verify_mfa_challenge,
-)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import extract_raw_token, get_current_user, get_db
 from app.config import require_jwt_secret_key, settings
-from app.core.security import TokenValidationError, decode_access_token
 from app.core.rate_limit import (
     RateLimitExceededError,
     enforce_email_otp_rate_limit,
@@ -25,6 +16,7 @@ from app.core.rate_limit import (
     enforce_mfa_rate_limit,
     enforce_register_rate_limit,
 )
+from app.core.security import TokenValidationError, decode_access_token
 from app.models.audit_log import (
     AuditAction,
     AuditActorType,
@@ -39,7 +31,6 @@ from app.schemas.auth import (
     EmailOtpActionResponse,
     LoginRequest,
     MfaChallengeRequest,
-    MfaEnrollConfirmRequest,
     MfaEnrollConfirmResponse,
     MfaEnrollStartResponse,
     MfaLoginChallengeResponse,
@@ -59,6 +50,14 @@ from app.services.auth_service import (
     revoke_refresh_token_by_raw,
     revoke_refresh_tokens_for_user,
     rotate_refresh_token,
+)
+from app.services.email_otp_service import (
+    issue_citizen_email_otp,
+    verify_citizen_email_otp,
+)
+from app.services.mfa_service import (
+    resend_mfa_email_otp,
+    verify_mfa_challenge,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
