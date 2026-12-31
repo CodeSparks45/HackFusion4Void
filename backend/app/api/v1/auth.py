@@ -9,8 +9,6 @@ from app.services.email_otp_service import (
     verify_citizen_email_otp,
 )
 from app.services.mfa_service import (
-    create_mfa_login_challenge,
-    is_mfa_required_for_user,
     resend_mfa_email_otp,
     verify_mfa_challenge,
 )
@@ -161,7 +159,6 @@ def register_citizen_endpoint(
             )
         raise
     user = register_citizen(db, payload)
-    issue_citizen_email_otp(db, user=user, enforce_cooldown=False)
     return UserPublicResponse.model_validate(user)
 
 
@@ -236,21 +233,6 @@ def login_endpoint(
         email=payload.email,
         password=payload.password,
     )
-    if is_mfa_required_for_user(user):
-        # Strictly DO NOT issue access tokens, refresh tokens, or cookies before Email OTP succeeds.
-        raw_challenge, enrollment_required, challenge_ttl, masked_email, cooldown = (
-            create_mfa_login_challenge(db, user=user)
-        )
-        return MfaLoginChallengeResponse(
-            mfa_required=True,
-            mfa_method="email_otp",
-            mfa_enrollment_required=enrollment_required,
-            mfa_challenge_token=raw_challenge,
-            challenge_expires_in=challenge_ttl,
-            resend_cooldown_seconds=cooldown,
-            masked_email=masked_email,
-            role=user.role,
-        )
     refresh_token = issue_refresh_token(db, user_id=user.user_id)
     _set_auth_cookies(
         response,
