@@ -7,7 +7,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import settings
+from app.config import normalize_database_url, settings
 
 # Non-reentrant lock serializing SQLite writes in single-process tests and local dev.
 # PostgreSQL relies on row-level SELECT ... FOR UPDATE and MVCC instead.
@@ -28,7 +28,7 @@ def normalize_database_url(url: str) -> str:
 
 
 def require_database_url(database_url: str | None = None) -> str:
-    """Return a configured database URL or raise a clear configuration error."""
+    """Return a configured, driver-normalized database URL or raise a clear configuration error."""
     resolved = database_url or settings.effective_database_url
     if not resolved:
         raise RuntimeError(
@@ -58,9 +58,12 @@ def create_db_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy Engine for PostgreSQL or SQLite test databases."""
     database_url = normalize_database_url(database_url)
     is_sqlite = database_url.startswith("sqlite")
+    """Create a SQLAlchemy Engine for PostgreSQL (psycopg v3) or SQLite test databases."""
+    normalized_url = normalize_database_url(database_url)
+    is_sqlite = normalized_url.startswith("sqlite")
     if is_sqlite:
         engine = create_engine(
-            database_url,
+            normalized_url,
             connect_args={"check_same_thread": False},
         )
 
@@ -73,7 +76,7 @@ def create_db_engine(database_url: str) -> Engine:
 
         return engine
 
-    return create_engine(database_url, pool_pre_ping=True)
+    return create_engine(normalized_url, pool_pre_ping=True)
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
