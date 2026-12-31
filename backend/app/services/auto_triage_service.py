@@ -53,6 +53,8 @@ class AutoTriageModelOutput(BaseModel):
     category_id: str = Field(min_length=1, max_length=32)
     priority: str = Field(min_length=3, max_length=16)
     confidence: float = Field(ge=0.0, le=1.0)
+    # Faithful 1-2 sentence English summary of what the citizen said. Optional so older outputs still validate.
+    summary: str | None = Field(default=None, max_length=400)
     additional_issues: list[AutoTriageSecondaryModelOutput] = Field(default_factory=list, max_length=5)
 
 
@@ -195,6 +197,29 @@ def _rules_or_fallback(
         return _fallback(reason, confidence=ai_confidence)
     category_id, title, confidence = match
     cat = categories[category_id]
+    secondary_issues: list[AutoTriageSecondaryIssue] = []
+    seen_departments: set[str] = {cat.department_code}
+    for sec_cat_id, sec_hits in rule_based_matches(cleaned_text, set(categories)):
+        sec_cat = categories[sec_cat_id]
+        if sec_cat.department_code in seen_departments:
+            continue
+        seen_departments.add(sec_cat.department_code)
+        sec_conf = round(min(0.80, 0.62 + 0.06 * sec_hits), 4)
+        secondary_issues.append(
+            AutoTriageSecondaryIssue(
+                title=f"{sec_cat.subcategory} ({sec_cat.department_name})"[:120],
+                category_id=sec_cat.category_id,
+                category=sec_cat.category,
+                subcategory=sec_cat.subcategory,
+                department_code=sec_cat.department_code,
+                department_name=sec_cat.department_name,
+                priority=sec_cat.default_priority if sec_cat.default_priority in _VALID_PRIORITIES else "MEDIUM",
+                confidence=sec_conf,
+                needs_review=sec_conf < AUTO_TRIAGE_CONFIDENCE_THRESHOLD,
+            )
+        )
+        if len(secondary_issues) >= 5:
+            break
     return AutoTriageResponse(
         auto_filled=True,
         title=title,
@@ -208,6 +233,7 @@ def _rules_or_fallback(
         confidence=confidence,
         needs_manual_input=False,
         fallback_reason=reason,
+        additional_issues=secondary_issues,
         source="RULES",
     )
 
@@ -234,7 +260,15 @@ def run_auto_triage(
         result = _run_auto_triage_core(db, payload=payload, llm_gateway=llm_gateway)
     except Exception as exc:  # the form must stay usable even if something unexpected breaks
         logger.exception("auto-triage failed unexpectedly: %s", sanitize_error_message(str(exc)))
-        return _fallback("ai_provider_unavailable")
+        try:
+            categories = _load_active_categories(db)
+            result = _rules_or_fallback(
+                "ai_provider_unavailable",
+                cleaned_text=payload.complaint_text.strip(),
+                categories=categories,
+            )
+        except Exception:
+            return _fallback("ai_provider_unavailable")
     if not result.auto_filled or not result.category_id:
         return result
     try:
@@ -307,8 +341,8 @@ def _run_auto_triage_core(
             prompt_version="1.1",
         ),
         temperature=0.0,
-        max_output_tokens=512,
-        timeout_seconds=12.0,
+        max_output_tokens=1024,
+        timeout_seconds=15.0,
     )
 
     try:

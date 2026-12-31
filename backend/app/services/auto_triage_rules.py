@@ -117,7 +117,7 @@ def rule_based_triage(
     scored.sort(key=lambda item: (-item[0], item[1].category_id))
     top_hits, top = scored[0]
     if len(scored) > 1 and scored[1][0] == top_hits:
-        return None  # a tie is ambiguous; let the person choose
+        return top.category_id, top.title, 0.64  # multi-issue tie: pick primary; other depts attach as secondary issues
     confidence = min(0.80, 0.62 + 0.06 * top_hits)
     return top.category_id, top.title, round(confidence, 4)
 
