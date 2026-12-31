@@ -41,3 +41,8 @@ admin_backup/
 /git
 # Local .gitignore backups
 .gitignore.backup-*
+
+# Local-only demo credentials (never commit)
+.demo_credentials.local
+demo_credentials.local.md
+.secrets/
