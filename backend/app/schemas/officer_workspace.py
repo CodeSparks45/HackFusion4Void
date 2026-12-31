@@ -64,11 +64,32 @@ class OfficerCaseNoteResponse(BaseModel):
     note_type: str
     content: str
     created_at: datetime
+    author_role: str | None = None
+    author_name: str | None = None
+    author_email: str | None = None
 
 
 class OfficerCaseNoteListResponse(BaseModel):
     items: list[OfficerCaseNoteResponse]
     total: int
+
+
+class SeniorReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class AdminCaseMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note_type: OfficerNoteType = OfficerNoteType.CLARIFICATION_REQUEST
+    content: str = Field(min_length=3, max_length=4000)
+
+
+class AdminResolveGrievanceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resolution_summary: str = Field(min_length=5, max_length=3000)
+    citizen_summary: str | None = Field(default=None, max_length=1000)
+    internal_note: str | None = Field(default=None, max_length=2000)
 
 
 class GrievanceEvidenceResponse(BaseModel):

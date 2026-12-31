@@ -735,6 +735,29 @@ def run_repair_verification(
         model_name=result.model_name,
     )
     db.add(record)
+    db.flush()
+    if record.status != STATUS_CONSISTENT:
+        from app.services.notification_service import emit_notification
+
+        emit_notification(
+            db,
+            recipient_user_id=None,
+            recipient_role=UserRole.ADMIN.value,
+            grievance_id=grievance_id,
+            notification_type="REPAIR_SENIOR_REVIEW_NEEDED",
+            title=f"Senior Repair Review Needed: {grievance_id[:8]}",
+            message=(
+                f"{officer.full_name} submitted repair proof flagged {record.status}: "
+                f"{record.summary[:350]}"
+            ),
+            metadata={
+                "verification_id": record.verification_id,
+                "status": record.status,
+                "officer_user_id": officer.user_id,
+                "officer_name": officer.full_name,
+                "requires_action": True,
+            },
+        )
     add_success_audit(
         db,
         action=_VERIFY_ACTION,
@@ -837,6 +860,23 @@ def review_verification(
     record.reviewed_by_user_id = reviewer.user_id
     record.reviewed_at = utc_now()
     record.review_note = cleaned[:500]
+    from app.services.notification_service import emit_notification
+
+    emit_notification(
+        db,
+        recipient_user_id=record.created_by_user_id,
+        recipient_role=UserRole.OFFICER.value,
+        grievance_id=record.grievance_id,
+        notification_type="REPAIR_REVIEW_DECISION",
+        title=f"Repair Proof Reviewed ({decision}): {record.grievance_id[:8]}",
+        message=f"{reviewer.full_name} marked repair proof {decision}: {cleaned[:350]}",
+        metadata={
+            "verification_id": record.verification_id,
+            "decision": decision,
+            "reviewer_name": reviewer.full_name,
+            "reviewer_role": reviewer.role,
+        },
+    )
     add_success_audit(
         db,
         action=_REVIEW_ACTION,

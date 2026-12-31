@@ -19,6 +19,11 @@ import type {
 import { LanguageSelector, ToastProvider } from '../ui/index.ts'
 import { OfficerGrievanceDetailPanel } from './OfficerGrievanceDetailPanel.tsx'
 import { OfficerIdCard } from './OfficerIdCard.tsx'
+import {
+  fetchRoutingNotifications,
+  markRoutingNotificationRead,
+  type SystemNotificationItem,
+} from '../../api/routingClient.ts'
 import { SilentCitizenPanel } from '../SilentCitizenPanel.tsx'
 import './officer.css'
 import './OfficerPortal.css'
@@ -99,6 +104,7 @@ export function OfficerPortal({
 }) {
   const [cases, setCases] = useState<OperationalGrievanceListItem[]>([])
   const [alerts, setAlerts] = useState<SlaAlertItem[]>([])
+  const [serverNotifs, setServerNotifs] = useState<SystemNotificationItem[]>([])
   const [dashboard, setDashboard] = useState<OfficerDashboardMetrics | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -155,14 +161,16 @@ export function OfficerPortal({
     async (silent = false) => {
       if (silent) setRefreshing(true)
       try {
-        const [queue, sla, dashRes, pinRes] = await Promise.all([
+        const [queue, sla, dashRes, pinRes, notifRes] = await Promise.all([
           fetchOperationalGrievances(token, 'OFFICER'),
           fetchSlaAlerts(token),
           fetchOfficerDashboard(token).catch(() => null),
           fetchOfficerPins(token).catch(() => null),
+          fetchRoutingNotifications(token).catch(() => ({ items: [] as SystemNotificationItem[], unread_count: 0 })),
         ])
         setCases(queue.items)
         setAlerts(sla.items)
+        setServerNotifs(Array.isArray(notifRes.items) ? notifRes.items : [])
         if (dashRes) setDashboard(dashRes)
         if (pinRes) {
           setPins(pinRes.grievance_ids)
@@ -330,12 +338,32 @@ export function OfficerPortal({
   const notifications = useMemo(() => {
     const list: Array<{
       id: string
+      serverNotifId?: string
+      serverRead?: boolean
       grievanceId: string
-      kind: 'BREACHED' | 'AT_RISK' | 'DISPUTED' | 'REOPENED'
+      kind: 'BREACHED' | 'AT_RISK' | 'DISPUTED' | 'REOPENED' | 'ADMIN'
       title: string
       detail: string
       time: string
     }> = []
+    for (const sn of serverNotifs) {
+      if (!sn.grievance_id) continue
+      list.push({
+        id: `srv-${sn.notification_id}`,
+        serverNotifId: sn.notification_id,
+        serverRead: sn.is_read,
+        grievanceId: sn.grievance_id,
+        kind:
+          sn.notification_type === 'CITIZEN_DISPUTE'
+            ? 'DISPUTED'
+            : sn.notification_type === 'ADMIN_MESSAGE_TO_OFFICER' || sn.notification_type === 'REPAIR_REVIEW_DECISION'
+              ? 'ADMIN'
+              : 'REOPENED',
+        title: sn.title,
+        detail: sn.message,
+        time: sn.created_at,
+      })
+    }
     for (const a of alerts) {
       if (a.risk_level === 'BREACHED' || a.risk_level === 'HIGH_BREACH_RISK' || a.risk_level === 'AT_RISK') {
         list.push({
@@ -370,11 +398,24 @@ export function OfficerPortal({
       }
     }
     return list
-  }, [alerts, cases, titleOf])
+  }, [alerts, cases, serverNotifs, titleOf])
 
-  const unreadCount = notifications.filter((n) => !readAlertIds.includes(n.id)).length
+  const unreadCount = notifications.filter(
+    (n) => (n.serverNotifId ? !n.serverRead && !readAlertIds.includes(n.id) : !readAlertIds.includes(n.id)),
+  ).length
 
   const markRead = (ids: string[]) => {
+    const serverIds = notifications
+      .filter((n) => ids.includes(n.id) && n.serverNotifId && !n.serverRead)
+      .map((n) => n.serverNotifId!)
+    for (const sid of serverIds) {
+      void markRoutingNotificationRead(token, sid).catch(() => {})
+    }
+    if (serverIds.length > 0) {
+      setServerNotifs((prev) =>
+        prev.map((sn) => (serverIds.includes(sn.notification_id) ? { ...sn, is_read: true } : sn)),
+      )
+    }
     setReadAlertIds((prev) => {
       const nextIds = Array.from(new Set([...prev, ...ids]))
       writeStorageArray('ofc-read-alerts', nextIds)
@@ -1261,7 +1302,7 @@ export function OfficerPortal({
                 ) : (
                   <ul className="ofc-attn-list">
                     {notifications.map((n) => {
-                      const isRead = readAlertIds.includes(n.id)
+                      const isRead = n.serverNotifId ? Boolean(n.serverRead) || readAlertIds.includes(n.id) : readAlertIds.includes(n.id)
                       return (
                         <li
                           key={n.id}

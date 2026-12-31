@@ -50,6 +50,10 @@ from app.services.evidence_policy_validator import (
     enforce_resolution_evidence_policy,
 )
 from app.services.grievance_service import normalize_grievance_id
+from app.services.notification_service import (
+    emit_notification,
+    get_latest_assigned_officer_id,
+)
 from app.services.task_dependency_service import open_required_task_count
 
 _ASSIGNABLE_STATUSES = {
@@ -983,6 +987,52 @@ def admin_assign_grievance(
                     },
                 )
 
+            emit_notification(
+                db,
+                recipient_user_id=target_officer.user_id,
+                recipient_role=UserRole.OFFICER.value,
+                grievance_id=grievance.grievance_id,
+                notification_type="MANUAL_ASSIGNMENT",
+                title=(
+                    f"Case Reassigned to You: {grievance.grievance_id[:8]}"
+                    if was_reassignment
+                    else f"New Case Assigned: {grievance.grievance_id[:8]}"
+                ),
+                message=(
+                    f"Priority {grievance.priority} | Dept {target_dept_id} | "
+                    f"Reason: {payload.assignment_reason[:300]}"
+                ),
+                metadata={
+                    "department_id": target_dept_id,
+                    "priority": grievance.priority,
+                    "was_reassignment": was_reassignment,
+                    "assigned_by_user_id": acting_admin_id,
+                },
+            )
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=grievance.grievance_id,
+                notification_type="ADMIN_ASSIGNMENT_ALERT",
+                title=(
+                    f"Reassigned {grievance.grievance_id[:8]} → {target_officer.full_name}"
+                    if was_reassignment
+                    else f"Assigned {grievance.grievance_id[:8]} → {target_officer.full_name}"
+                ),
+                message=(
+                    f"Dept {target_dept_id} | Priority {grievance.priority} | "
+                    f"Reason: {payload.assignment_reason[:300]}"
+                ),
+                metadata={
+                    "officer_user_id": target_officer.user_id,
+                    "officer_name": target_officer.full_name,
+                    "department_id": target_dept_id,
+                    "priority": grievance.priority,
+                    "was_reassignment": was_reassignment,
+                },
+            )
+
             conflict_audit = {
                 "action": AuditAction.GRIEVANCE_ASSIGNED,
                 "actor_type": AuditActorType.ADMIN,
@@ -1175,6 +1225,23 @@ def officer_transition_grievance(
                         "outcome_reason": "transitioned_in_progress",
                     },
                 )
+                emit_notification(
+                    db,
+                    recipient_user_id=None,
+                    recipient_role=UserRole.ADMIN.value,
+                    grievance_id=grievance.grievance_id,
+                    notification_type="GRIEVANCE_IN_PROGRESS",
+                    title=f"Investigation Started: {grievance.grievance_id[:8]}",
+                    message=(
+                        f"{live_officer.full_name} ({grievance.department_id}) moved case to IN_PROGRESS."
+                        + (f" Note: {payload.internal_note[:250]}" if payload.internal_note else "")
+                    ),
+                    metadata={
+                        "officer_user_id": live_officer.user_id,
+                        "officer_name": live_officer.full_name,
+                        "department_id": grievance.department_id,
+                    },
+                )
                 returned_assignment: GrievanceAssignment | None = active_assignment
             else:
                 if previous_status not in (
@@ -1306,6 +1373,24 @@ def officer_transition_grievance(
                         "to_status": GrievanceStatus.RESOLVED.value,
                         "resolution_actor": ResolutionActor.HUMAN_OFFICER.value,
                         "outcome_reason": "resolved",
+                    },
+                )
+                emit_notification(
+                    db,
+                    recipient_user_id=None,
+                    recipient_role=UserRole.ADMIN.value,
+                    grievance_id=grievance.grievance_id,
+                    notification_type="GRIEVANCE_RESOLVED",
+                    title=f"Case Resolved: {grievance.grievance_id[:8]} by {live_officer.full_name}",
+                    message=(
+                        f"Dept {grievance.department_id} marked RESOLVED — awaiting citizen confirmation. "
+                        f"Summary: {(payload.resolution_summary or '')[:350]}"
+                    ),
+                    metadata={
+                        "officer_user_id": live_officer.user_id,
+                        "officer_name": live_officer.full_name,
+                        "department_id": grievance.department_id,
+                        "resolution_actor": ResolutionActor.HUMAN_OFFICER.value,
                     },
                 )
                 returned_assignment = None
@@ -1467,6 +1552,34 @@ def citizen_confirm_resolution(
                     "outcome_reason": "closed_by_citizen",
                 },
             )
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=grievance.grievance_id,
+                notification_type="CITIZEN_CONFIRMATION",
+                title=f"Citizen Confirmed Resolution: {grievance.grievance_id[:8]}",
+                message=(
+                    f"Case CLOSED by citizen ({grievance.department_id}). "
+                    f"Feedback: {payload.citizen_summary or 'Resolution confirmed.'}"
+                ),
+                metadata={
+                    "department_id": grievance.department_id,
+                    "to_status": GrievanceStatus.CLOSED.value,
+                },
+            )
+            prior_officer_id = get_latest_assigned_officer_id(db, grievance.grievance_id)
+            if prior_officer_id:
+                emit_notification(
+                    db,
+                    recipient_user_id=prior_officer_id,
+                    recipient_role=UserRole.OFFICER.value,
+                    grievance_id=grievance.grievance_id,
+                    notification_type="CITIZEN_CONFIRMATION",
+                    title=f"Citizen Confirmed Your Fix: {grievance.grievance_id[:8]}",
+                    message=payload.citizen_summary or "Citizen confirmed resolution and closed the case.",
+                    metadata={"department_id": grievance.department_id},
+                )
             db_error_audit = {
                 "action": AuditAction.GRIEVANCE_RESOLUTION_CONFIRMED,
                 "actor_type": AuditActorType.CITIZEN,
@@ -1637,6 +1750,35 @@ def citizen_dispute_grievance(
                     "outcome_reason": "disputed_by_citizen",
                 },
             )
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=grievance.grievance_id,
+                notification_type="CITIZEN_DISPUTE",
+                title=f"Citizen Disputed Outcome: {grievance.grievance_id[:8]}",
+                message=(
+                    f"Dept {grievance.department_id} disputed from {previous_status}. "
+                    f"Reason: {payload.reason[:400]}"
+                ),
+                metadata={
+                    "department_id": grievance.department_id,
+                    "from_status": previous_status,
+                    "requires_action": True,
+                },
+            )
+            disputed_officer_id = get_latest_assigned_officer_id(db, grievance.grievance_id)
+            if disputed_officer_id:
+                emit_notification(
+                    db,
+                    recipient_user_id=disputed_officer_id,
+                    recipient_role=UserRole.OFFICER.value,
+                    grievance_id=grievance.grievance_id,
+                    notification_type="CITIZEN_DISPUTE",
+                    title=f"Citizen Disputed Case: {grievance.grievance_id[:8]}",
+                    message=f"Reason: {payload.reason[:400]}",
+                    metadata={"department_id": grievance.department_id, "from_status": previous_status},
+                )
             db_error_audit = {
                 "action": AuditAction.GRIEVANCE_DISPUTED,
                 "actor_type": AuditActorType.CITIZEN,
@@ -1942,6 +2084,25 @@ def admin_adjudicate_grievance(
                     "outcome_reason": outcome_reason,
                 },
             )
+            adj_officer_ids = {a.officer_user_id for a in active_assignments if a.officer_user_id}
+            if not adj_officer_ids:
+                last_off = get_latest_assigned_officer_id(db, grievance.grievance_id)
+                if last_off:
+                    adj_officer_ids.add(last_off)
+            for off_id in adj_officer_ids:
+                emit_notification(
+                    db,
+                    recipient_user_id=off_id,
+                    recipient_role=UserRole.OFFICER.value,
+                    grievance_id=grievance.grievance_id,
+                    notification_type="ADMIN_ADJUDICATION",
+                    title=f"Admin Adjudicated {grievance.grievance_id[:8]}: {payload.action.value}",
+                    message=f"New status: {grievance.status}. {payload.citizen_summary[:350]}",
+                    metadata={
+                        "action": payload.action.value,
+                        "to_status": grievance.status,
+                    },
+                )
             db_error_audit = {
                 "action": AuditAction.GRIEVANCE_ADJUDICATED,
                 "actor_type": AuditActorType.ADMIN,

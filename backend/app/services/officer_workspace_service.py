@@ -315,18 +315,18 @@ def list_case_notes(
     *,
     officer: User,
     grievance_id: str,
-) -> list[OfficerCaseNote]:
+) -> list[dict]:
     _require_officer_grievance_access(db, officer=officer, grievance_id=grievance_id)
-    return list(
+    from app.services.notification_service import enrich_case_notes
+
+    notes = list(
         db.scalars(
             select(OfficerCaseNote)
-            .where(
-                OfficerCaseNote.grievance_id == grievance_id,
-                OfficerCaseNote.officer_user_id == officer.user_id,
-            )
+            .where(OfficerCaseNote.grievance_id == grievance_id)
             .order_by(OfficerCaseNote.created_at.desc())
         ).all()
     )
+    return enrich_case_notes(db, notes)
 
 
 def create_case_note(
@@ -336,7 +336,7 @@ def create_case_note(
     grievance_id: str,
     payload: CreateOfficerCaseNoteRequest,
 ) -> OfficerCaseNote:
-    _require_officer_grievance_access(db, officer=officer, grievance_id=grievance_id)
+    grievance, _ = _require_officer_grievance_access(db, officer=officer, grievance_id=grievance_id)
     note = OfficerCaseNote(
         grievance_id=grievance_id,
         officer_user_id=officer.user_id,
@@ -345,6 +345,25 @@ def create_case_note(
         created_at=utc_now(),
     )
     db.add(note)
+    if payload.note_type.value in {"CLARIFICATION_REQUEST", "DISPUTE_FINDING"}:
+        from app.services.notification_service import emit_notification
+
+        emit_notification(
+            db,
+            recipient_user_id=None,
+            recipient_role=UserRole.ADMIN.value,
+            grievance_id=grievance_id,
+            notification_type="OFFICER_MESSAGE_TO_ADMIN",
+            title=f"Officer {payload.note_type.value}: {grievance_id[:8]}",
+            message=f"{officer.full_name} ({grievance.department_id}): {payload.content[:400]}",
+            metadata={
+                "officer_user_id": officer.user_id,
+                "officer_name": officer.full_name,
+                "department_id": grievance.department_id,
+                "note_type": payload.note_type.value,
+                "requires_action": True,
+            },
+        )
     add_success_audit(
         db,
         action=_OFFICER_NOTE_ACTION,

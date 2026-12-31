@@ -20,6 +20,17 @@ from app.schemas.triage import (
     TriageRecommendationResponse,
     TriageReviewRequest,
 )
+from app.schemas.officer_workspace import (
+    AdminCaseMessageRequest,
+    AdminResolveGrievanceRequest,
+    OfficerCaseNoteListResponse,
+    OfficerCaseNoteResponse,
+)
+from app.services.notification_service import (
+    admin_resolve_grievance,
+    create_admin_case_message,
+    list_admin_case_notes,
+)
 from app.services.lifecycle_service import (
     admin_adjudicate_grievance,
     admin_assign_grievance,
@@ -95,6 +106,65 @@ def admin_assign_grievance_endpoint(
         acting_admin=acting_admin,
         grievance_id=grievance_id,
         payload=payload,
+    )
+    return build_admin_detail_response(
+        grievance=grievance,
+        assignments=assignments,
+        history=history,
+    )
+
+
+@router.get("/{grievance_id}/notes", response_model=OfficerCaseNoteListResponse)
+def list_admin_case_notes_endpoint(
+    grievance_id: str = Path(..., min_length=1, max_length=64),
+    _acting_admin: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> OfficerCaseNoteListResponse:
+    """Return full Officer <-> Admin coordination note thread for a grievance."""
+    items = list_admin_case_notes(db, grievance_id=grievance_id)
+    return OfficerCaseNoteListResponse(
+        items=[OfficerCaseNoteResponse.model_validate(i) for i in items],
+        total=len(items),
+    )
+
+
+@router.post(
+    "/{grievance_id}/notes",
+    response_model=OfficerCaseNoteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_admin_case_note_endpoint(
+    payload: AdminCaseMessageRequest,
+    grievance_id: str = Path(..., min_length=1, max_length=64),
+    acting_admin: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> OfficerCaseNoteResponse:
+    """Send Admin instruction or reply to the assigned officer on a grievance."""
+    note = create_admin_case_message(
+        db,
+        acting_admin=acting_admin,
+        grievance_id=grievance_id,
+        content=payload.content,
+        note_type=payload.note_type,
+    )
+    return OfficerCaseNoteResponse.model_validate(note)
+
+
+@router.post("/{grievance_id}/resolve", response_model=AdminGrievanceDetailResponse)
+def admin_resolve_grievance_endpoint(
+    payload: AdminResolveGrievanceRequest,
+    grievance_id: str = Path(..., min_length=1, max_length=64),
+    acting_admin: User = Depends(require_roles(UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> AdminGrievanceDetailResponse:
+    """Allow Admin supervisor to directly resolve an active, escalated, or disputed grievance."""
+    grievance, assignments, history = admin_resolve_grievance(
+        db,
+        acting_admin=acting_admin,
+        grievance_id=grievance_id,
+        resolution_summary=payload.resolution_summary,
+        citizen_summary=payload.citizen_summary,
+        internal_note=payload.internal_note,
     )
     return build_admin_detail_response(
         grievance=grievance,

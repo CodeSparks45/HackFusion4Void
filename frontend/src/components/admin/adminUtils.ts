@@ -2,6 +2,7 @@ import type { Row } from '../../api/adminClient.ts'
 
 export type AdminMainSection =
   | 'Overview'
+  | 'Reviews & Comms'
   | 'Officer & User Management'
   | 'Grievance Operations'
   | 'AI Intelligence & Control'

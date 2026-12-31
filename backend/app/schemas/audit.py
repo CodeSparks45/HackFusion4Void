@@ -114,6 +114,11 @@ APPROVED_AUDIT_ROUTE_NAMES: frozenset[str] = frozenset(
         "link_duplicate_member_endpoint",
         "list_sla_alerts_endpoint",
         "escalate_grievance_endpoint",
+        "mark_all_notifications_read_endpoint",
+        "list_admin_case_notes_endpoint",
+        "create_admin_case_note_endpoint",
+        "admin_resolve_grievance_endpoint",
+        "request_senior_review_endpoint",
     }
 )
 

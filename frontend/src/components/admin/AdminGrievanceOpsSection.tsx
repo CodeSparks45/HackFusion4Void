@@ -141,9 +141,9 @@ export function AdminGrievanceOpsSection({
     try {
       await adjudicateDisputedGrievance(token, adjudicateTarget.grievanceId, {
         action: adjudicateTarget.action,
-        resolution_summary: citizenSummary.trim(),
+        citizen_summary: citizenSummary.trim(),
         rejection_reason: adjudicateTarget.action === 'REJECT' ? rejectionReason.trim() : undefined,
-      } as unknown as Parameters<typeof adjudicateDisputedGrievance>[2])
+      })
       setMsg(`Dispute ${adjudicateTarget.grievanceId} adjudicated (${adjudicateTarget.action}).`)
       setAdjudicateTarget(null)
       setCitizenSummary('')

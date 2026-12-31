@@ -344,6 +344,28 @@ def dispatch_mock_sla_escalation(
                     commit=False,
                 )
 
+            from app.services.notification_service import emit_notification
+
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=grievance.grievance_id,
+                notification_type="MANUAL_ESCALATION_ALERT",
+                title=f"Escalation Triggered: {grievance.grievance_id[:8]} ({assessment.risk_level.value})",
+                message=(
+                    f"{user.full_name} ({user.role}) escalated grievance in {grievance.department_id} "
+                    f"(risk={assessment.risk_level.value})."
+                ),
+                metadata={
+                    "escalation_id": escalation.escalation_id,
+                    "department_id": grievance.department_id,
+                    "risk_level": assessment.risk_level.value,
+                    "triggered_by": user.full_name,
+                    "requires_action": True,
+                },
+            )
+
             add_success_audit(
                 db,
                 action=SLA_ESCALATION_DISPATCHED_ACTION,

@@ -336,3 +336,15 @@ def mark_notification_read_endpoint(
     notif.is_read = True
     db.commit()
     return {"notification_id": notif.notification_id, "is_read": True}
+
+
+@router.post("/notifications/read-all")
+def mark_all_notifications_read_endpoint(
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.OFFICER)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Mark all visible unread notifications as read for the authenticated Admin or Officer."""
+    from app.services.notification_service import mark_all_notifications_read
+
+    updated = mark_all_notifications_read(db, user=current_user)
+    return {"updated_count": updated}

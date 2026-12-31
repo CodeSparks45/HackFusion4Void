@@ -437,3 +437,52 @@ export async function updatePolicyCategoryRule(
 
   return (await resp.json()) as PolicyCategoryRuleUpdateResponse
 }
+
+export interface CaseCoordinationNote {
+  note_id: string
+  grievance_id: string
+  officer_user_id: string
+  note_type: 'INTERNAL_NOTE' | 'CLARIFICATION_REQUEST' | 'DISPUTE_FINDING'
+  content: string
+  created_at: string
+  author_role?: string | null
+  author_name?: string | null
+  author_email?: string | null
+}
+
+export const listAdminCaseNotes = (token: string, grievanceId: string) =>
+  request<{ items: CaseCoordinationNote[]; total: number }>(
+    token,
+    `/api/v1/admin/grievances/${encodeURIComponent(grievanceId)}/notes`,
+  )
+
+export const sendAdminCaseMessage = (
+  token: string,
+  grievanceId: string,
+  body: {
+    content: string
+    note_type?: 'INTERNAL_NOTE' | 'CLARIFICATION_REQUEST' | 'DISPUTE_FINDING'
+  },
+) =>
+  request<CaseCoordinationNote>(
+    token,
+    `/api/v1/admin/grievances/${encodeURIComponent(grievanceId)}/notes`,
+    'POST',
+    { note_type: body.note_type ?? 'CLARIFICATION_REQUEST', content: body.content },
+  )
+
+export const adminResolveGrievance = (
+  token: string,
+  grievanceId: string,
+  body: {
+    resolution_summary: string
+    citizen_summary?: string
+    internal_note?: string
+  },
+) =>
+  request<Row>(
+    token,
+    `/api/v1/admin/grievances/${encodeURIComponent(grievanceId)}/resolve`,
+    'POST',
+    body,
+  )

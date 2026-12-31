@@ -75,6 +75,7 @@ from app.schemas.recommendation import (
 )
 from app.services.audit_service import add_success_audit, record_business_failure_audit
 from app.services.lifecycle_service import _lock_ctx, _lock_users
+from app.services.notification_service import emit_notification
 
 _ALLOWED_REVIEW_TRANSITIONS: dict[str, frozenset[str]] = {
     RecommendationStatus.DRAFT.value: frozenset({RecommendationStatus.PENDING_REVIEW.value}),
@@ -786,6 +787,26 @@ def submit_recommendation_for_review(
                 outcome_reason="submitted_for_review",
             ),
         )
+        if acting_user.role == UserRole.OFFICER.value:
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=rec.grievance_id,
+                notification_type="RECOMMENDATION_REVIEW_NEEDED",
+                title=f"AI Recommendation Submitted: {rec.grievance_id[:8]}",
+                message=(
+                    f"{acting_user.full_name} submitted recommendation {rec.recommendation_id[:8]} "
+                    f"for review."
+                    + (f" Note: {payload.note[:250]}" if payload.note else "")
+                ),
+                metadata={
+                    "recommendation_id": rec.recommendation_id,
+                    "officer_user_id": acting_user.user_id,
+                    "officer_name": acting_user.full_name,
+                    "requires_action": True,
+                },
+            )
         db.commit()
         db.refresh(rec)
 
@@ -856,6 +877,26 @@ def review_recommendation(
                 outcome_reason=reason_map[target],  # type: ignore[arg-type]
             ),
         )
+        if acting_user.role == UserRole.OFFICER.value:
+            emit_notification(
+                db,
+                recipient_user_id=None,
+                recipient_role=UserRole.ADMIN.value,
+                grievance_id=rec.grievance_id,
+                notification_type="RECOMMENDATION_REVIEWED",
+                title=f"Officer Marked AI Rec {target}: {rec.grievance_id[:8]}",
+                message=(
+                    f"{acting_user.full_name} reviewed AI recommendation as {target}."
+                    + (f" Comment: {payload.review_comment[:300]}" if payload.review_comment else "")
+                ),
+                metadata={
+                    "recommendation_id": rec.recommendation_id,
+                    "decision": target,
+                    "officer_user_id": acting_user.user_id,
+                    "officer_name": acting_user.full_name,
+                    "requires_action": target in {"NEEDS_REVISION", "REJECTED"},
+                },
+            )
         db.commit()
         db.refresh(rec)
 

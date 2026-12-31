@@ -496,6 +496,9 @@ export interface OfficerCaseNoteRecord {
   note_type: 'INTERNAL_NOTE' | 'CLARIFICATION_REQUEST' | 'DISPUTE_FINDING'
   content: string
   created_at: string
+  author_role?: string | null
+  author_name?: string | null
+  author_email?: string | null
 }
 
 export interface GrievanceEvidenceRecord {
@@ -617,6 +620,17 @@ export async function createOfficerCaseNote(
   return opsRequest<OfficerCaseNoteRecord>(
     `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/notes`,
     { method: 'POST', token, body: { note_type: noteType, content } },
+  )
+}
+
+export async function requestOfficerSeniorReview(
+  token: string,
+  grievanceId: string,
+  reason: string,
+): Promise<OfficerCaseNoteRecord> {
+  return opsRequest<OfficerCaseNoteRecord>(
+    `/api/v1/officer/grievances/${encodeURIComponent(grievanceId)}/request-senior-review`,
+    { method: 'POST', token, body: { reason } },
   )
 }
 

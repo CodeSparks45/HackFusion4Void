@@ -26,6 +26,7 @@ from app.schemas.officer_workspace import (
     OfficerDashboardMetricsResponse,
     OfficerHandoverReportResponse,
     OfficerPinListResponse,
+    SeniorReviewRequest,
 )
 from app.services.field_verification_service import enforce_resolution_hold
 from app.services.lifecycle_service import (
@@ -217,7 +218,32 @@ def create_case_note_endpoint(
     current_officer: User = Depends(require_roles(UserRole.OFFICER)),
     db: Session = Depends(get_db),
 ) -> OfficerCaseNoteResponse:
+    from app.services.notification_service import enrich_case_notes
+
     note = create_case_note(db, officer=current_officer, grievance_id=grievance_id, payload=payload)
+    return OfficerCaseNoteResponse.model_validate(enrich_case_notes(db, [note])[0])
+
+
+@router.post(
+    "/grievances/{grievance_id}/request-senior-review",
+    response_model=OfficerCaseNoteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_senior_review_endpoint(
+    payload: SeniorReviewRequest,
+    grievance_id: str = Path(..., min_length=1, max_length=64),
+    current_officer: User = Depends(require_roles(UserRole.OFFICER)),
+    db: Session = Depends(get_db),
+) -> OfficerCaseNoteResponse:
+    """Explicitly request Admin / Senior Officer review on an assigned grievance."""
+    from app.services.notification_service import request_officer_senior_review
+
+    note = request_officer_senior_review(
+        db,
+        officer=current_officer,
+        grievance_id=grievance_id,
+        reason=payload.reason,
+    )
     return OfficerCaseNoteResponse.model_validate(note)
 
 

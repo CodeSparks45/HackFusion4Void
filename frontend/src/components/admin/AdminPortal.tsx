@@ -9,7 +9,18 @@ import {
   listAuditLogs,
   type Row,
 } from '../../api/adminClient.ts'
-import { fetchObservabilitySummary, fetchSlaAlerts } from '../../api/operationsClient.ts'
+import {
+  fetchObservabilitySummary,
+  fetchRepairReviewQueue,
+  fetchSlaAlerts,
+  type RepairVerification,
+} from '../../api/operationsClient.ts'
+import {
+  fetchRoutingNotifications,
+  markAllRoutingNotificationsRead,
+  markRoutingNotificationRead,
+  type SystemNotificationItem,
+} from '../../api/routingClient.ts'
 import type { ObservabilitySummaryResponse, SlaAlertItem } from '../../types/operations.ts'
 import { OperationsWorkspace } from '../OperationsWorkspace.tsx'
 import { AdminAiControlSection } from './AdminAiControlSection.tsx'
@@ -18,6 +29,11 @@ import { AdminGrievanceOpsSection } from './AdminGrievanceOpsSection.tsx'
 import { AdminOfficersSection } from './AdminOfficersSection.tsx'
 import { AdminOverviewSection } from './AdminOverviewSection.tsx'
 import { AdminSecurityAuditSection } from './AdminSecurityAuditSection.tsx'
+import {
+  AdminCaseActionPanel,
+  AdminUpdatesInboxSection,
+  formatNotifBadge,
+} from './AdminUpdatesInboxSection.tsx'
 import {
   GrievanceRoutingInspector,
   WardHotspotAndExceptionsPanel,
@@ -30,6 +46,7 @@ import './admin.css'
 
 const NAV_SECTIONS: { id: AdminMainSection; short: string }[] = [
   { id: 'Overview', short: 'Overview' },
+  { id: 'Reviews & Comms', short: 'Reviews & Comms' },
   { id: 'Officer & User Management', short: 'Officers & Users' },
   { id: 'Grievance Operations', short: 'Grievances' },
   { id: 'AI Intelligence & Control', short: 'AI Intelligence' },
@@ -60,6 +77,12 @@ export function AdminPortal({
   const [health, setHealth] = useState<Row | null>(null)
   const [kbDiag, setKbDiag] = useState<Row | null>(null)
   const [obsSummary, setObsSummary] = useState<ObservabilitySummaryResponse | null>(null)
+  const [routingNotifs, setRoutingNotifs] = useState<SystemNotificationItem[]>([])
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0)
+  const [repairReviews, setRepairReviews] = useState<RepairVerification[]>([])
+  const [lastPollAt, setLastPollAt] = useState('')
+  const [coordGrievanceId, setCoordGrievanceId] = useState<string | null>(null)
+  const knownUnreadIdsRef = useRef<Set<string> | null>(null)
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -111,6 +134,33 @@ export function AdminPortal({
     window.setTimeout(() => setToast(''), 3200)
   }, [])
 
+  const loadLiveAlerts = useCallback(async () => {
+    try {
+      const [nRes, rRes] = await Promise.all([
+        fetchRoutingNotifications(token).catch(() => ({ items: [] as SystemNotificationItem[], unread_count: 0 })),
+        fetchRepairReviewQueue(token).catch(() => ({ items: [] as RepairVerification[] })),
+      ])
+      const items = Array.isArray(nRes.items) ? nRes.items : []
+      const unread = typeof nRes.unread_count === 'number'
+        ? nRes.unread_count
+        : items.filter((n) => !n.is_read).length
+      const unreadIds = new Set(items.filter((n) => !n.is_read).map((n) => n.notification_id))
+      if (knownUnreadIdsRef.current !== null) {
+        const fresh = items.find((n) => !n.is_read && !knownUnreadIdsRef.current!.has(n.notification_id))
+        if (fresh) {
+          showToast(`New alert: ${fresh.title}`)
+        }
+      }
+      knownUnreadIdsRef.current = unreadIds
+      setRoutingNotifs(items)
+      setUnreadNotifCount(unread)
+      setRepairReviews(Array.isArray(rRes.items) ? rRes.items : [])
+      setLastPollAt(new Date().toLocaleTimeString())
+    } catch {
+      /* non-fatal live polling */
+    }
+  }, [token, showToast])
+
   const loadAll = useCallback(async (isSilent = false) => {
     if (isSilent) setRefreshing(true)
     else setLoading(true)
@@ -150,6 +200,37 @@ export function AdminPortal({
   useEffect(() => {
     void Promise.resolve().then(() => loadAll())
   }, [loadAll])
+
+  useEffect(() => {
+    void Promise.resolve().then(() => loadLiveAlerts())
+    const id = window.setInterval(() => void loadLiveAlerts(), 15000)
+    return () => window.clearInterval(id)
+  }, [loadLiveAlerts])
+
+  const handleMarkNotifRead = useCallback(async (notificationId: string) => {
+    try {
+      await markRoutingNotificationRead(token, notificationId)
+      setRoutingNotifs((prev) =>
+        prev.map((n) => (n.notification_id === notificationId ? { ...n, is_read: true } : n)),
+      )
+      setUnreadNotifCount((prev) => Math.max(0, prev - 1))
+      knownUnreadIdsRef.current?.delete(notificationId)
+    } catch {
+      /* ignore */
+    }
+  }, [token])
+
+  const handleMarkAllNotifsRead = useCallback(async () => {
+    try {
+      await markAllRoutingNotificationsRead(token)
+      setRoutingNotifs((prev) => prev.map((n) => ({ ...n, is_read: true })))
+      setUnreadNotifCount(0)
+      knownUnreadIdsRef.current = new Set()
+      showToast('All notifications marked read.')
+    } catch {
+      /* ignore */
+    }
+  }, [token, showToast])
 
   useEffect(() => {
     if (!autoRefreshSec) return
@@ -265,7 +346,8 @@ export function AdminPortal({
     return { activeOfficers, sensitive, disputed, unassigned, breached, atRisk, deniedAudits }
   }, [users, grievances, slaAlerts, auditLogs])
 
-  const notificationCount = counts.breached + counts.disputed + counts.deniedAudits
+  const notificationCount =
+    unreadNotifCount + repairReviews.length + counts.breached + counts.disputed + counts.deniedAudits
 
   const filteredCommands = useMemo(() => {
     const q = commandQuery.trim().toLowerCase()
@@ -327,15 +409,17 @@ export function AdminPortal({
 
           {NAV_SECTIONS.map((s) => {
             const badge =
-              s.id === 'Grievance Operations' && counts.disputed + counts.unassigned > 0
-                ? counts.disputed + counts.unassigned
-                : s.id === 'Officer & User Management'
-                  ? counts.activeOfficers
-                  : s.id === 'Security & Audit' && counts.deniedAudits > 0
-                    ? counts.deniedAudits
-                    : s.id === 'Overview' && counts.breached > 0
-                      ? counts.breached
-                      : null
+              s.id === 'Reviews & Comms' && unreadNotifCount + repairReviews.length > 0
+                ? unreadNotifCount + repairReviews.length
+                : s.id === 'Grievance Operations' && counts.disputed + counts.unassigned > 0
+                  ? counts.disputed + counts.unassigned
+                  : s.id === 'Officer & User Management'
+                    ? counts.activeOfficers
+                    : s.id === 'Security & Audit' && counts.deniedAudits > 0
+                      ? counts.deniedAudits
+                      : s.id === 'Overview' && counts.breached > 0
+                        ? counts.breached
+                        : null
 
             return (
               <button
@@ -438,7 +522,7 @@ export function AdminPortal({
         <div className="ad-title-row">
           <h1>{section}</h1>
           <div className="ad-bar" style={{ marginBottom: 0 }}>
-            {section === 'Officer & User Management' && (
+          {section === 'Officer & User Management' && (
               <button type="button" className="ad-btn-primary ad-shiny-tab" onClick={() => setCreateModalOpen(true)}>
                 + New Officer
               </button>
@@ -472,10 +556,68 @@ export function AdminPortal({
 
         {notificationsOpen && (
           <div className="ad-card ad-stage-enter" role="region" aria-label="Admin Alerts Center">
-            <div className="ad-bar" style={{ marginBottom: '0.4rem' }}>
-              <h3 style={{ margin: 0, marginRight: 'auto' }}>Live Alerts Center</h3>
+            <div className="ad-bar" style={{ marginBottom: '0.5rem' }}>
+              <h3 style={{ margin: 0, marginRight: 'auto' }}>
+                Live Alerts Center ({unreadNotifCount} unread · {repairReviews.length} senior review)
+              </h3>
+              <button type="button" onClick={() => { navigateSection('Reviews & Comms'); setNotificationsOpen(false) }}>
+                Open Full Inbox
+              </button>
+              <button type="button" disabled={unreadNotifCount === 0} onClick={() => void handleMarkAllNotifsRead()}>
+                Mark All Read
+              </button>
               <button type="button" onClick={() => setNotificationsOpen(false)}>Close</button>
             </div>
+            {routingNotifs.length > 0 && (
+              <div style={{ display: 'grid', gap: '0.4rem', marginBottom: '0.65rem', maxHeight: '260px', overflowY: 'auto' }}>
+                {routingNotifs.slice(0, 6).map((n) => {
+                  const b = formatNotifBadge(n.notification_type)
+                  return (
+                    <div
+                      key={n.notification_id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                        padding: '0.45rem 0.6rem',
+                        border: n.is_read ? '1px solid #e5e7eb' : '1px solid #18181b',
+                        borderRadius: '6px',
+                        background: n.is_read ? '#fff' : '#f8fafc',
+                        fontSize: '0.82rem',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <span className={b.className}>{b.label}</span>{' '}
+                        <strong>{n.title}</strong>
+                        <div className="ad-note">{n.message}</div>
+                      </div>
+                      <div className="ad-bar" style={{ marginBottom: 0 }}>
+                        {n.grievance_id && (
+                          <button
+                            type="button"
+                            className="ad-btn-primary"
+                            onClick={() => {
+                              setCoordGrievanceId(n.grievance_id)
+                              navigateSection('Reviews & Comms')
+                              setNotificationsOpen(false)
+                            }}
+                          >
+                            Handle
+                          </button>
+                        )}
+                        {!n.is_read && (
+                          <button type="button" onClick={() => void handleMarkNotifRead(n.notification_id)}>
+                            Read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             <div className="ad-bar" style={{ marginBottom: 0 }}>
               <button
                 type="button"
@@ -541,6 +683,26 @@ export function AdminPortal({
               />
               <SilentCitizenPanel token={token} role="ADMIN" />
             </>
+          )}
+
+          {section === 'Reviews & Comms' && (
+            <AdminUpdatesInboxSection
+              token={token}
+              notifications={routingNotifs}
+              unreadCount={unreadNotifCount}
+              repairReviews={repairReviews}
+              grievances={grievances}
+              users={users}
+              initialGrievanceId={coordGrievanceId}
+              lastPollAt={lastPollAt}
+              onMarkRead={handleMarkNotifRead}
+              onMarkAllRead={handleMarkAllNotifsRead}
+              onRefreshAll={async () => {
+                await Promise.all([loadAll(true), loadLiveAlerts()])
+              }}
+              onOpenGrievance={(gid) => void openGrievanceDetail(gid)}
+              onToast={showToast}
+            />
           )}
 
           {section === 'Officer & User Management' && (
@@ -726,6 +888,21 @@ export function AdminPortal({
                       </div>
                     ))}
                 </dl>
+                {Boolean(drawerRecord.grievance_id) && (
+                  <AdminCaseActionPanel
+                    token={token}
+                    grievanceId={String(drawerRecord.grievance_id)}
+                    grievanceStatus={String(drawerRecord.status ?? '')}
+                    departmentId={drawerRecord.department_id ? String(drawerRecord.department_id) : undefined}
+                    officers={users.filter((u) => u.role === 'OFFICER' && u.is_active)}
+                    onChanged={() => {
+                      void loadAll(true)
+                      void loadLiveAlerts()
+                      void openGrievanceDetail(String(drawerRecord.grievance_id))
+                    }}
+                    onToast={showToast}
+                  />
+                )}
                 {Boolean(drawerRecord.grievance_id) && (
                   <GrievanceRoutingInspector
                     token={token}

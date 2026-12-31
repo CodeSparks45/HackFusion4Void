@@ -11,6 +11,7 @@ import {
   fetchOfficerCaseNotes,
   generateOfficerAiSummary,
   queryOfficerKnowledgeRag,
+  requestOfficerSeniorReview,
   transitionOfficerGrievance,
   uploadGrievanceEvidence,
   type GrievanceEvidenceRecord,
@@ -122,6 +123,8 @@ export function OfficerGrievanceDetailPanel({
   const [ragQuestion, setRagQuestion] = useState('')
   const [ragAnswer, setRagAnswer] = useState<Awaited<ReturnType<typeof queryOfficerKnowledgeRag>> | null>(null)
   const [ragBusy, setRagBusy] = useState(false)
+  const [seniorReason, setSeniorReason] = useState('')
+  const [seniorBusy, setSeniorBusy] = useState(false)
 
   useEffect(() => {
     if (role !== 'OFFICER' || !detail?.grievance_id) return
@@ -780,13 +783,53 @@ export function OfficerGrievanceDetailPanel({
                     {caseNotes.length > 0 && (
                       <ul style={{ margin: '0.35rem 0 0', paddingInlineStart: '1.1rem', fontSize: '0.84rem' }}>
                         {caseNotes.map((n) => (
-                          <li key={n.note_id} style={{ marginBottom: '0.3rem' }}>
-                            <strong>[{n.note_type}]</strong> {n.content}{' '}
+                          <li key={n.note_id} style={{ marginBottom: '0.35rem' }}>
+                            <strong>
+                              [{n.author_role ?? 'OFFICER'} · {n.note_type}]
+                            </strong>{' '}
+                            {n.author_name ? <span>({n.author_name}) </span> : null}
+                            {n.content}{' '}
                             <span className="muted small">({new Date(n.created_at).toLocaleString()})</span>
                           </li>
                         ))}
                       </ul>
                     )}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '1.25rem', paddingBottom: '1rem', borderBottom: '1px solid var(--color-divider)' }}>
+                  <h3 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>Request Senior / Admin Review</h3>
+                  <p className="muted small" style={{ margin: '0 0 0.5rem' }}>
+                    Notify the Admin Portal immediately if this case needs supervisor approval, reassignment, or policy guidance.
+                  </p>
+                  <div className="stack">
+                    <Textarea
+                      label="Reason for Senior Review (min 5 chars)"
+                      rows={2}
+                      value={seniorReason}
+                      onChange={(e) => setSeniorReason(e.target.value)}
+                      placeholder="Explain the blocker, disputed evidence, or decision needed from Admin…"
+                    />
+                    <div>
+                      <Button
+                        variant="secondary"
+                        disabled={seniorBusy || seniorReason.trim().length < 5}
+                        onClick={() => {
+                          setSeniorBusy(true)
+                          setActionError(null)
+                          void requestOfficerSeniorReview(token, detail.grievance_id, seniorReason.trim())
+                            .then((created) => {
+                              setCaseNotes((prev) => [created, ...prev])
+                              setSeniorReason('')
+                              pushToast({ title: 'Senior review request sent to Admin', tone: 'success' })
+                            })
+                            .catch((err) => setActionError(err instanceof Error ? err.message : 'Could not request senior review.'))
+                            .finally(() => setSeniorBusy(false))
+                        }}
+                      >
+                        {seniorBusy ? 'Sending…' : 'Send for Senior Review'}
+                      </Button>
+                    </div>
                   </div>
                 </div>
 

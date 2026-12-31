@@ -266,6 +266,14 @@ export async function markRoutingNotificationRead(
   })
 }
 
+export async function markAllRoutingNotificationsRead(
+  token: string,
+): Promise<{ updated_count: number }> {
+  return req('/api/v1/routing/notifications/read-all', token, {
+    method: 'POST',
+  })
+}
+
 /* ------------------------------------------------------------------------------------------
  * Extension 3: linked department tasks, dependencies, hand-offs
  * ---------------------------------------------------------------------------------------- */
