@@ -31,8 +31,8 @@ _VALID_PRIORITIES = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
 _PRIORITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
-class AutoTriageModelOutput(BaseModel):
-    """Strict structured JSON schema expected from the existing LLMGateway."""
+class AutoTriageSecondaryModelOutput(BaseModel):
+    """Strict structured JSON schema for an additional detected issue."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -44,6 +44,18 @@ class AutoTriageModelOutput(BaseModel):
     summary: str | None = Field(default=None, max_length=400)
 
 
+class AutoTriageModelOutput(BaseModel):
+    """Strict structured JSON schema expected from the existing LLMGateway."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=5, max_length=120)
+    category_id: str = Field(min_length=1, max_length=32)
+    priority: str = Field(min_length=3, max_length=16)
+    confidence: float = Field(ge=0.0, le=1.0)
+    additional_issues: list[AutoTriageSecondaryModelOutput] = Field(default_factory=list, max_length=5)
+
+
 class AutoTriageRequest(BaseModel):
     """Citizen natural-language complaint input (no title or category required)."""
 
@@ -51,6 +63,22 @@ class AutoTriageRequest(BaseModel):
 
     complaint_text: str = Field(min_length=5, max_length=6000)
     preferred_language: str | None = Field(default=None, max_length=16)
+
+
+class AutoTriageSecondaryIssue(BaseModel):
+    """Validated secondary civic issue mapped to a server-verified category & department."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    category_id: str
+    category: str
+    subcategory: str
+    department_code: str
+    department_name: str
+    priority: str
+    confidence: float
+    needs_review: bool = False
 
 
 class AlsoInvolves(BaseModel):
@@ -81,6 +109,7 @@ class AutoTriageResponse(BaseModel):
     confidence: float = 0.0
     needs_manual_input: bool = True
     fallback_reason: str | None = None
+    additional_issues: list[AutoTriageSecondaryIssue] = Field(default_factory=list)
     # "AI" = model result; "RULES" = built-in keyword backup used when the model was unavailable or unsure.
     source: str = "AI"
     # Other departments the same complaint also touches, found by reading the whole text.
@@ -253,10 +282,12 @@ def _run_auto_triage_core(
     lang_hint = (payload.preferred_language or "auto").strip()
 
     prompt = (
-        "Classify the citizen grievance below into exactly one category_id from the "
-        "allowed list. Never invent a category_id. Generate a concise clear English title "
-        "(5-80 characters), priority (LOW, MEDIUM, HIGH, or CRITICAL), confidence (0.0-1.0), and a "
-        "summary: one or two plain English sentences restating only what the citizen said. "
+        "Classify the citizen grievance below. Select the primary category_id from the "
+        "allowed list, and if the complaint describes multiple distinct actionable civic issues "
+        "(for example water leak + road damage + streetlight outage), list each secondary issue in "
+        "additional_issues (max 5). Never invent a category_id. Generate concise clear English "
+        "titles (5-80 characters), priority (LOW, MEDIUM, HIGH, or CRITICAL), confidence (0.0-1.0), "
+        "and a summary: one or two plain English sentences restating only what the citizen said. "
         "Never add facts that are not in the complaint.\n\n"
         f"Preferred language hint: {lang_hint}\n"
         f"Allowed categories:\n{taxonomy_lines}\n\n"
@@ -273,10 +304,10 @@ def _run_auto_triage_core(
         execution=AgentExecutionMetadata(
             agent_name=AuditAgentName.CLASSIFICATION_AGENT.value,
             prompt_id="citizen_auto_triage",
-            prompt_version="1.0",
+            prompt_version="1.1",
         ),
         temperature=0.0,
-        max_output_tokens=256,
+        max_output_tokens=512,
         timeout_seconds=12.0,
     )
 
@@ -324,6 +355,39 @@ def _run_auto_triage_core(
         )
 
     validated_priority = _validate_priority(parsed.priority, cat)
+    validated_additional: list[AutoTriageSecondaryIssue] = []
+    seen_keys: set[tuple[str, str, str]] = {
+        (cat.category_id, cat.department_code, cleaned_title[:120].lower())
+    }
+    for sec in parsed.additional_issues[:5]:
+        sec_cat = categories.get(sec.category_id.strip())
+        if sec_cat is None:
+            continue
+        sec_title = sec.title.strip()[:120]
+        if len(sec_title) < 5:
+            continue
+        dedup_key = (sec_cat.category_id, sec_cat.department_code, sec_title.lower())
+        if dedup_key in seen_keys:
+            continue
+        # Skip if identical category_id to primary and title is essentially the same
+        if sec_cat.category_id == cat.category_id and sec_title.lower() == cleaned_title[:120].lower():
+            continue
+        seen_keys.add(dedup_key)
+        sec_conf = round(float(sec.confidence), 4)
+        validated_additional.append(
+            AutoTriageSecondaryIssue(
+                title=sec_title,
+                category_id=sec_cat.category_id,
+                category=sec_cat.category,
+                subcategory=sec_cat.subcategory,
+                department_code=sec_cat.department_code,
+                department_name=sec_cat.department_name,
+                priority=_validate_priority(sec.priority, sec_cat),
+                confidence=sec_conf,
+                needs_review=sec_conf < AUTO_TRIAGE_CONFIDENCE_THRESHOLD,
+            )
+        )
+
     return AutoTriageResponse(
         auto_filled=True,
         title=cleaned_title[:120],
@@ -337,4 +401,5 @@ def _run_auto_triage_core(
         confidence=round(float(parsed.confidence), 4),
         needs_manual_input=False,
         fallback_reason=None,
+        additional_issues=validated_additional,
     )

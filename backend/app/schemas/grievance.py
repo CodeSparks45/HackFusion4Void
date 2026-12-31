@@ -61,6 +61,32 @@ def validate_location_consistency(
         raise ValueError("location_accuracy_m requires latitude and longitude.")
 
 
+class SecondaryIssueInput(BaseModel):
+    """Citizen-confirmed secondary issue attached to a parent grievance."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str = Field(min_length=1, max_length=32)
+    title: str = Field(min_length=5, max_length=200)
+    priority: str | None = Field(default=None, max_length=16)
+
+    @field_validator("category_id")
+    @classmethod
+    def _validate_sec_category_id(cls, value: str) -> str:
+        cleaned = validate_non_blank_text(value, "category_id")
+        if len(cleaned) > 32:
+            raise ValueError("category_id must not exceed 32 characters.")
+        return cleaned
+
+    @field_validator("title")
+    @classmethod
+    def _validate_sec_title(cls, value: str) -> str:
+        cleaned = validate_non_blank_text(value, "title")
+        if len(cleaned) < 5:
+            raise ValueError("title must be at least 5 characters long.")
+        return cleaned
+
+
 class GrievanceCreateRequest(BaseModel):
     """Citizen-confirmed grievance submission payload."""
 
@@ -80,6 +106,7 @@ class GrievanceCreateRequest(BaseModel):
     reverse_geocoded_address: str | None = Field(default=None, max_length=1000)
     confirm_submission: StrictBool
     answers_json: dict[str, Any] = Field(default_factory=dict)
+    additional_issues: list[SecondaryIssueInput] = Field(default_factory=list, max_length=5)
 
     @field_validator("category_id")
     @classmethod
@@ -189,6 +216,21 @@ class GrievanceCitizenResponse(BaseModel):
     closed_at: datetime | None
     policy_state: "CitizenPolicyFollowUpStateResponse | None" = None
     sla: "CitizenSlaSummaryResponse | None" = None
+    linked_tasks: list["CitizenLinkedTaskSummary"] = Field(default_factory=list)
+
+
+class CitizenLinkedTaskSummary(BaseModel):
+    """Citizen-safe summary of a linked cross-department sub-task (no officer PII)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subtask_id: str
+    category_id: str | None = None
+    department_id: str
+    department_name: str
+    title: str
+    status: str
+    due_at: datetime | None = None
 
 
 class CitizenSlaSummaryResponse(BaseModel):

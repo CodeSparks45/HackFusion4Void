@@ -340,6 +340,15 @@ export interface CitizenGrievanceSummary {
   policy_department_name: string
   policy_category: string
   created_at: string
+  linked_tasks?: {
+    subtask_id: string
+    category_id?: string | null
+    department_id: string
+    department_name: string
+    title: string
+    status: string
+    due_at?: string | null
+  }[]
 }
 
 export type WorkflowStatus =

@@ -11,7 +11,7 @@ from app.ai.image_analysis import (
     analyze_evidence_image,
 )
 from app.ai.speech import SpeechGateway
-from app.api.deps import get_db, require_roles, require_verified_citizen
+from app.api.deps import get_db, require_roles
 from app.config import settings
 from app.models.user import User, UserRole
 from app.schemas.grievance import GrievanceCitizenResponse
@@ -35,6 +35,7 @@ from app.services.auto_triage_service import (
     run_auto_triage,
 )
 from app.services.evidence_upload_service import persist_citizen_evidence_uploads
+from app.services.grievance_service import build_citizen_linked_tasks_dto
 from app.services.intake_service import (
     append_text_intake_turn,
     confirm_and_submit_intake_draft,
@@ -82,7 +83,7 @@ def auto_triage_complaint_endpoint(
 )
 def create_text_intake_draft_endpoint(
     payload: IntakeDraftCreateTextRequest,
-    current_citizen: User = Depends(require_verified_citizen),
+    current_citizen: User = Depends(require_roles(UserRole.CITIZEN)),
     db: Session = Depends(get_db),
     llm_gateway: LLMGateway = Depends(get_llm_gateway),
 ) -> IntakeDraftResponse:
@@ -105,7 +106,7 @@ async def create_voice_intake_draft_endpoint(
     audio_file: UploadFile = File(...),
     language_hint: str | None = Form(default=None, max_length=16),
     duration_seconds: float | None = Form(default=None, ge=0.0, le=600.0),
-    current_citizen: User = Depends(require_verified_citizen),
+    current_citizen: User = Depends(require_roles(UserRole.CITIZEN)),
     db: Session = Depends(get_db),
     llm_gateway: LLMGateway = Depends(get_llm_gateway),
     speech_gateway: SpeechGateway = Depends(get_speech_gateway),
@@ -245,7 +246,7 @@ def confirm_intake_draft_endpoint(
     payload: IntakeConfirmSubmitRequest,
     draft_id: str = Path(..., min_length=1, max_length=64),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    current_citizen: User = Depends(require_verified_citizen),
+    current_citizen: User = Depends(require_roles(UserRole.CITIZEN)),
     db: Session = Depends(get_db),
 ) -> IntakeConfirmSubmitResponse:
     """Explicit citizen confirmation gate submitting the draft via Phase 3 grievance workflow."""
@@ -259,9 +260,11 @@ def confirm_intake_draft_endpoint(
     if is_replay:
         response.status_code = status.HTTP_200_OK
         response.headers["X-Idempotent-Replay"] = "true"
+    grievance_dto = GrievanceCitizenResponse.model_validate(grievance)
+    grievance_dto.linked_tasks = build_citizen_linked_tasks_dto(db, grievance.grievance_id)
     return IntakeConfirmSubmitResponse(
         draft=to_intake_draft_response(db, draft, include_turns=True),
-        grievance=GrievanceCitizenResponse.model_validate(grievance),
+        grievance=grievance_dto,
         is_idempotent_replay=is_replay,
     )
 

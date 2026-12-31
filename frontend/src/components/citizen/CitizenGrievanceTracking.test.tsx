@@ -53,4 +53,46 @@ describe('CitizenGrievanceTracking', () => {
     render(<CitizenGrievanceTracking token="x" />)
     expect(await screen.findByText('Could not load your grievances.')).toBeTruthy()
   })
+
+  it('renders linked department issues with status and due date', async () => {
+    vi.mocked(api.fetchCitizenGrievanceDetail).mockResolvedValue({
+      grievance_id: 'G1',
+      category_id: 'C003',
+      department_id: 'D002',
+      policy_category: 'Water Supply',
+      policy_subcategory: 'Pipeline leakage',
+      policy_department_name: 'Water Supply Department',
+      policy_sla_days: 5,
+      policy_requires_human_review: false,
+      title: 'Broken water pipeline',
+      complaint_text: 'Broken water pipeline and damaged road.',
+      input_language: 'en',
+      broad_location_taluka: 'Nanded',
+      broad_location_locality: 'Shivajinagar',
+      status: 'ASSIGNED',
+      priority: 'HIGH',
+      sla_due_at: '2026-12-31T00:00:00Z',
+      created_at: '2026-12-30T00:00:00Z',
+      updated_at: '2026-12-30T00:00:00Z',
+      reopened_count: 0,
+      resolution_summary: null,
+      resolved_at: null,
+      linked_tasks: [
+        {
+          subtask_id: 'sub-1',
+          category_id: 'C001',
+          department_id: 'D001',
+          department_name: 'Public Works Department',
+          title: 'Road damaged by leak',
+          status: 'ACKNOWLEDGED',
+          due_at: '2027-01-05T00:00:00Z',
+        },
+      ],
+    })
+    render(<CitizenGrievanceTracking token="x" initialGrievanceId="G1" />)
+    expect(await screen.findByText('Linked Department Issues (1)')).toBeTruthy()
+    expect(screen.getByText('Road damaged by leak')).toBeTruthy()
+    expect(screen.getByText(/Public Works Department/)).toBeTruthy()
+    expect(screen.getByText(/Due 2027-01-05/)).toBeTruthy()
+  })
 })

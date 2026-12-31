@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import '../i18n/index.ts'
 import {
   ApiClientError,
-  isMfaChallenge,
   loginCitizen,
   registerCitizen,
 } from '../api/intakeClient.ts'
@@ -26,6 +25,7 @@ export function AuthPanel({
   const [email, setEmail] = useState('')
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const submitGuardRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,27 +37,22 @@ export function AuthPanel({
     submitGuardRef.current = true
     setError(null)
     setNotice(null)
+
+    if (mode === 'register' && password !== confirmPassword) {
+      setError('Passwords do not match.')
+      submitGuardRef.current = false
+      return
+    }
+
     setBusy(true)
     try {
       if (mode === 'register') {
         await registerCitizen(email.trim(), fullName.trim(), password)
         const session = await loginCitizen(email.trim(), password)
-        if (isMfaChallenge(session)) {
-          setError(
-            'Two-step verification is required for Officer and Admin accounts. Please use the Official Portal.',
-          )
-          return
-        }
         setNotice(t('auth:accountCreatedNotice'))
         onAuthenticated(session)
       } else {
         const session = await loginCitizen(email.trim(), password)
-        if (isMfaChallenge(session)) {
-          setError(
-            'Two-step verification is required for Officer and Admin accounts. Please use the Official Portal.',
-          )
-          return
-        }
         onAuthenticated(session)
       }
     } catch (err) {
@@ -96,6 +91,7 @@ export function AuthPanel({
           value={mode}
           onChange={(next) => {
             setMode(next)
+            setConfirmPassword('')
             setError(null)
             setNotice(null)
           }}
@@ -138,16 +134,6 @@ export function AuthPanel({
       )}
 
       <form className="stack" onSubmit={(e) => void handleSubmit(e)}>
-        <Input
-          label={t('auth:emailLabel')}
-          type="email"
-          required
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="citizen@example.org"
-        />
-
         {mode === 'register' && (
           <Input
             label={t('auth:fullNameLabel')}
@@ -162,6 +148,16 @@ export function AuthPanel({
         )}
 
         <Input
+          label={t('auth:emailLabel')}
+          type="email"
+          required
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="citizen@example.org"
+        />
+
+        <Input
           label={t('auth:passwordLabel')}
           type="password"
           required
@@ -172,6 +168,20 @@ export function AuthPanel({
           onChange={(e) => setPassword(e.target.value)}
           placeholder={t('auth:passwordPlaceholder')}
         />
+
+        {mode === 'register' && (
+          <Input
+            label="Confirm Password"
+            type="password"
+            required
+            minLength={8}
+            maxLength={128}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter your password"
+          />
+        )}
 
         <Button
           type="submit"

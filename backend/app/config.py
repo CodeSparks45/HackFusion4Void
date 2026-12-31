@@ -137,35 +137,6 @@ class Settings(BaseSettings):
     reverse_geocode_rate_limit_max_requests: int = Field(default=1, ge=1, le=10)
     reverse_geocode_rate_limit_window_seconds: float = Field(default=1.0, ge=0.1, le=60.0)
 
-    # Two-Step Auth: Email OTP Verification (smtp, resend, or mock)
-    email_provider: str = Field(default="mock")
-    resend_api_key: str | None = Field(default=None, repr=False)
-    resend_from_email: str = Field(default="Apli Takrar <onboarding@resend.dev>")
-    resend_api_url: str = Field(default="https://api.resend.com/emails")
-    smtp_host: str = Field(default="smtp.gmail.com")
-    smtp_port: int = Field(default=587, ge=1, le=65535)
-    smtp_username: str | None = Field(default=None)
-    smtp_password: str | None = Field(default=None, repr=False)
-    smtp_from_email: str | None = Field(default=None)
-    smtp_use_tls: bool = Field(default=True)
-    email_otp_expiry_minutes: int = Field(default=5, ge=1, le=30)
-    email_otp_resend_cooldown_seconds: int = Field(default=60, ge=1, le=600)
-    email_otp_max_attempts: int = Field(default=5, ge=1, le=10)
-    email_otp_rate_limit_max_attempts: int = Field(default=5, ge=1, le=100)
-    email_otp_rate_limit_window_seconds: int = Field(default=300, ge=1, le=3600)
-    email_otp_ip_rate_limit_max_attempts: int = Field(default=20, ge=1, le=1000)
-    email_otp_ip_rate_limit_window_seconds: int = Field(default=300, ge=1, le=3600)
-
-    # Two-Step Auth Phase 3: Mandatory Officer/Admin TOTP MFA
-    mfa_enforce_for_staff: bool = Field(default=True)
-    mfa_encryption_key: str | None = Field(default=None, repr=False)
-    mfa_challenge_expire_minutes: int = Field(default=5, ge=2, le=5)
-    mfa_max_attempts: int = Field(default=5, ge=1, le=10)
-    mfa_issuer_name: str = Field(default="HackFusion4Void")
-    mfa_backup_code_count: int = Field(default=8, ge=4, le=16)
-    mfa_rate_limit_max_attempts: int = Field(default=10, ge=1, le=100)
-    mfa_rate_limit_window_seconds: int = Field(default=300, ge=1, le=3600)
-
     # Phase 4.6 Optional Langfuse Observability (disabled by default; SDK optional)
     langfuse_enabled: bool = Field(default=False)
     langfuse_public_key: str | None = Field(default=None, repr=False)
@@ -179,14 +150,6 @@ class Settings(BaseSettings):
         normalized = value.strip().lower()
         if normalized not in {"gemini", "mock"}:
             raise ValueError("Provider setting must be either 'gemini' or 'mock'.")
-        return normalized
-
-    @field_validator("email_provider")
-    @classmethod
-    def validate_email_provider(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized not in {"smtp", "resend", "mock"}:
-            raise ValueError("email_provider must be 'smtp', 'resend', or 'mock'.")
         return normalized
 
     @field_validator("jwt_algorithm")

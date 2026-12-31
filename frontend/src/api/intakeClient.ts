@@ -11,6 +11,7 @@ import type {
   IntakeDraft,
   IntakeDraftPatchPayload,
   IntakeImageAnalysisResponse,
+  SecondaryIssuePayload,
   SupportedLanguagesResponse,
 } from '../types/intake.ts'
 import type {
@@ -81,86 +82,10 @@ async function jsonRequest<T>(
   return (await resp.json()) as T
 }
 
-export interface MfaLoginChallengeResponse {
-  mfa_required: true
-  mfa_method?: 'email_otp'
-  mfa_enrollment_required: boolean
-  mfa_challenge_token: string
-  challenge_expires_in: number
-  resend_cooldown_seconds?: number | null
-  masked_email?: string | null
-  role: 'CITIZEN' | 'OFFICER' | 'ADMIN'
-}
-
-export type LoginApiResponse = AuthTokenResponse | MfaLoginChallengeResponse
-
-export function isMfaChallenge(res: LoginApiResponse): res is MfaLoginChallengeResponse {
-  return 'mfa_required' in res && res.mfa_required === true
-}
-
-export interface MfaEnrollStartResponse {
-  provisioning_uri: string
-  manual_entry_key: string
-  qr_svg_data_uri: string
-  issuer: string
-  account_name: string
-}
-
-export interface MfaEnrollConfirmResponse extends AuthTokenResponse {
-  backup_codes: string[]
-}
-
-export interface MfaVerifyResponse extends AuthTokenResponse {
-  used_backup_code: boolean
-}
-
-export async function loginCitizen(email: string, password: string): Promise<LoginApiResponse> {
-  return jsonRequest<LoginApiResponse>('/api/v1/auth/login', {
+export async function loginCitizen(email: string, password: string): Promise<AuthTokenResponse> {
+  return jsonRequest<AuthTokenResponse>('/api/v1/auth/login', {
     method: 'POST',
     body: { email, password },
-  })
-}
-
-export async function startMfaEnrollment(
-  mfaChallengeToken: string,
-): Promise<MfaEnrollStartResponse> {
-  return jsonRequest<MfaEnrollStartResponse>('/api/v1/auth/mfa/enroll/start', {
-    method: 'POST',
-    body: { mfa_challenge_token: mfaChallengeToken },
-  })
-}
-
-export async function confirmMfaEnrollment(
-  mfaChallengeToken: string,
-  totpCode: string,
-): Promise<MfaEnrollConfirmResponse> {
-  return jsonRequest<MfaEnrollConfirmResponse>('/api/v1/auth/mfa/enroll/confirm', {
-    method: 'POST',
-    body: { mfa_challenge_token: mfaChallengeToken, totp_code: totpCode },
-  })
-}
-
-export async function verifyMfaChallenge(
-  mfaChallengeToken: string,
-  opts: { otpCode?: string; totpCode?: string; backupCode?: string },
-): Promise<MfaVerifyResponse> {
-  return jsonRequest<MfaVerifyResponse>('/api/v1/auth/mfa/verify', {
-    method: 'POST',
-    body: {
-      mfa_challenge_token: mfaChallengeToken,
-      ...(opts.otpCode ? { otp_code: opts.otpCode } : {}),
-      ...(opts.totpCode ? { totp_code: opts.totpCode } : {}),
-      ...(opts.backupCode ? { backup_code: opts.backupCode } : {}),
-    },
-  })
-}
-
-export async function resendMfaEmailOtp(
-  mfaChallengeToken: string,
-): Promise<EmailOtpActionResponse> {
-  return jsonRequest<EmailOtpActionResponse>('/api/v1/auth/mfa/resend', {
-    method: 'POST',
-    body: { mfa_challenge_token: mfaChallengeToken },
   })
 }
 
@@ -172,32 +97,6 @@ export async function registerCitizen(
   await jsonRequest('/api/v1/auth/register', {
     method: 'POST',
     body: { email, full_name: fullName, password },
-  })
-}
-
-export interface EmailOtpActionResponse {
-  status: 'otp_sent' | 'email_verified'
-  message: string
-  resend_cooldown_seconds?: number | null
-  email_verified: boolean
-}
-
-export async function verifyEmailOtp(
-  email: string,
-  otp: string,
-): Promise<EmailOtpActionResponse> {
-  return jsonRequest<EmailOtpActionResponse>('/api/v1/auth/verify-email', {
-    method: 'POST',
-    body: { email, otp },
-  })
-}
-
-export async function resendVerificationOtp(
-  email: string,
-): Promise<EmailOtpActionResponse> {
-  return jsonRequest<EmailOtpActionResponse>('/api/v1/auth/resend-verification-otp', {
-    method: 'POST',
-    body: { email },
   })
 }
 
@@ -344,6 +243,7 @@ export interface ConfirmLocationPayload {
   location_accuracy_m?: number | null
   location_address?: string | null
   reverse_geocoded_address?: string | null
+  additional_issues?: SecondaryIssuePayload[]
 }
 
 export async function confirmIntakeDraft(
@@ -371,6 +271,9 @@ export async function confirmIntakeDraft(
         ...(location?.location_address ? { location_address: location.location_address } : {}),
         ...(location?.reverse_geocoded_address
           ? { reverse_geocoded_address: location.reverse_geocoded_address }
+          : {}),
+        ...(location?.additional_issues && location.additional_issues.length > 0
+          ? { additional_issues: location.additional_issues }
           : {}),
       },
     },

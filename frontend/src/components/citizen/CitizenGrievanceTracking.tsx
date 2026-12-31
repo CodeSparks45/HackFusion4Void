@@ -471,6 +471,37 @@ export function CitizenGrievanceTracking({ token, userName, initialGrievanceId, 
 
             <CitizenTaskProgress token={token} grievanceId={openId} lang={lang} />
 
+            {d.linked_tasks && d.linked_tasks.length > 0 && (
+              <section className="trk-card" aria-label="Linked department issues">
+                <h2>Linked Department Issues ({d.linked_tasks.length})</h2>
+                <ul style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0', display: 'grid', gap: '0.5rem' }}>
+                  {d.linked_tasks.map((lt) => (
+                    <li
+                      key={lt.subtask_id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.75rem',
+                        padding: '0.5rem 0.65rem',
+                        borderRadius: 6,
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      <span>
+                        <strong>{lt.title}</strong>
+                        <span className="trk-muted" style={{ display: 'block', fontSize: '0.84rem' }}>
+                          {lt.department_name}
+                          {lt.due_at ? ` · Due ${lt.due_at.slice(0, 10)}` : ''}
+                        </span>
+                      </span>
+                      <span className="trk-pill">{nice(lt.status)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {d.policy_state && d.policy_state.missing_required_fields.length > 0 && (
               <div className="trk-card trk-hide-print" role="region" aria-label={ext1('followUpFormAriaLabel')}>
                 <h2>{ext1('followUpHeading', { version: d.policy_state.effective_policy_version_code })}</h2>

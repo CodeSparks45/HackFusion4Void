@@ -976,6 +976,7 @@ def _build_confirmed_grievance_payload(
             location_payload.reverse_geocoded_address if location_payload else None
         ),
         confirm_submission=confirm_submission,
+        additional_issues=location_payload.additional_issues if location_payload else [],
     )
 
 
@@ -1106,11 +1107,30 @@ def confirm_and_submit_intake_draft(
             )
             if not is_replay:
                 from app.config import settings
+                from app.services.grievance_service import resolve_secondary_issues_in_tx
 
+                resolved_secondary = resolve_secondary_issues_in_tx(
+                    db,
+                    additional_issues=create_payload.additional_issues,
+                )
                 if settings.auto_assignment_on_submit:
                     from app.services.autonomous_routing_service import run_autonomous_routing_for_grievance
 
-                    run_autonomous_routing_for_grievance(db, grievance=grievance)
+                    run_autonomous_routing_for_grievance(
+                        db,
+                        grievance=grievance,
+                        confirmed_secondary_issues=resolved_secondary,
+                    )
+                elif resolved_secondary:
+                    from app.services.autonomous_routing_service import create_secondary_cross_department_tasks
+
+                    create_secondary_cross_department_tasks(
+                        db,
+                        grievance=grievance,
+                        primary_department_id=grievance.department_id,
+                        secondary_issues=resolved_secondary,
+                        assign_officers=False,
+                    )
             db.commit()
             db.refresh(draft)
             db.refresh(grievance)
