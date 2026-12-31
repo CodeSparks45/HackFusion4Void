@@ -67,7 +67,7 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
     await waitFor(() => expect(onAuth).toHaveBeenCalledTimes(1))
   })
 
-  it('supports /register citizen creation and signs the citizen in without an OTP step', async () => {
+  it('creates a citizen account and sends the user to login without signing in', async () => {
     let registerCalls = 0
     let loginCalls = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -122,9 +122,9 @@ describe('Dedicated Authentication UI (/login & /register)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create Account & Sign In/i }))
 
     await waitFor(() => expect(registerCalls).toBe(1))
-    await waitFor(() => expect(onAuth).toHaveBeenCalledTimes(1))
-    expect(loginCalls).toBe(1)
-    expect(screen.queryByLabelText(/6-Digit Verification Code/i)).not.toBeInTheDocument()
+    await waitFor(() => expect(onSwitch).toHaveBeenCalledWith('login'))
+    expect(loginCalls).toBe(0)
+    expect(onAuth).not.toHaveBeenCalled()
   })
 
   it('routes /login and /register directly in App', () => {

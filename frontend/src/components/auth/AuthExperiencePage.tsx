@@ -203,6 +203,9 @@ export function AuthExperiencePage({
     try {
       if (mode === 'register') {
         await registerCitizen(email.trim(), fullName.trim(), password)
+        setNotice('Account created. Please sign in with your email and password.')
+        onSwitchMode('login')
+        return
       }
       const loginRes = await loginCitizen(email.trim(), password)
       if (isMfaChallenge(loginRes)) {
